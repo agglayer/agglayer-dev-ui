@@ -68,7 +68,7 @@ RUN pnpm run build:production
 # =============================================================================
 # Stage: runtime
 # =============================================================================
-FROM nginx:1.31.9-alpine@sha256:fb4658584bd9a916ffb6f6e365f97c25cfdb2923801f551ea08356e695f14ff7 AS runtime
+FROM nginx:1.31.10-alpine@sha256:7fc0fb4af7bf006aeb31aea88069976060f8f0a0a86b667126742cc17f4e31ae AS runtime
 
 # jq is used by entrypoint.sh for a structural (non-schema) validation check
 # of a mounted config.json. This runtime image has no Node, so the app's own
