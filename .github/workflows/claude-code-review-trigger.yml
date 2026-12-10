@@ -13,6 +13,6 @@ permissions:
 
 jobs:
   claude-review:
-    uses: 0xPolygon/pipelines/.github/workflows/apps-claude-code-review.yml@04f6373c6a0197562386116d2c1b0f4139be18e7 # main 2026-11-17
+    uses: 0xPolygon/pipelines/.github/workflows/apps-claude-code-review.yml@0c315ba74c87a5bda4977d1276b71a5033d0e05e # main 2026-12-10
     secrets:
       CLAUDE_API_KEY: ${{ secrets.CLAUDE_API_KEY }}
