@@ -12,7 +12,7 @@ jobs:
     permissions:
       contents: read
       pull-requests: write
-    uses: 0xPolygon/pipelines/.github/workflows/security-dependency-review.yml@04f6373c6a0197562386116d2c1b0f4139be18e7 # main 2026-11-17
+    uses: 0xPolygon/pipelines/.github/workflows/security-dependency-review.yml@0c315ba74c87a5bda4977d1276b71a5033d0e05e # main 2026-12-10
     with:
       # Packages already in the tree whose licence data falls outside the shared allowlist, so
       # that bumping them does not fail the check (a NEW dependency under such a licence still
