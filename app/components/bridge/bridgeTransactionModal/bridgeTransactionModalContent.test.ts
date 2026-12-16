@@ -35,11 +35,13 @@ const errorState = (error: BridgeExecutionState['error']): BridgeExecutionState 
 });
 
 describe('resolveBridgeTransactionModalContent — failed bridge', () => {
-  it("explains an INSUFFICIENT_GAS failure with the wallet's balance and the native bridge", () => {
+  it("summarises INSUFFICIENT_GAS with the wallet's balance and the native bridge", () => {
     const content = resolveBridgeTransactionModalContent(
       errorState({
         message: 'gas required exceeds allowance (0)',
+        details: 'gas required exceeds allowance (0)',
         code: 'INSUFFICIENT_GAS',
+        step: 'bridging',
         nativeGasBalance: BigInt(0)
       }),
       context
@@ -47,9 +49,13 @@ describe('resolveBridgeTransactionModalContent — failed bridge', () => {
 
     expect(content).toMatchObject({
       mode: 'error',
-      headline: 'Not enough gas',
+      headline: 'Insufficient funds for gas',
       subheadline: 'You have 0 tTJR on tajir-testnet to pay for gas.',
-      nativeBridgeUrl: 'https://bridge.example.com'
+      nativeBridgeUrl: 'https://bridge.example.com',
+      technicalDetails: {
+        step: 'Sending the bridge transaction',
+        text: 'gas required exceeds allowance (0)'
+      }
     });
   });
 
@@ -63,7 +69,7 @@ describe('resolveBridgeTransactionModalContent — failed bridge', () => {
       { ...context, fromChain: { ...fromChain, nativeBridgeURL: undefined } }
     );
 
-    expect(content.headline).toBe('Not enough gas');
+    expect(content.headline).toBe('Insufficient funds for gas');
     expect(content.subheadline).toBe('You have 0.0001 tTJR on tajir-testnet to pay for gas.');
     expect(content.nativeBridgeUrl).toBeUndefined();
   });
@@ -77,36 +83,101 @@ describe('resolveBridgeTransactionModalContent — failed bridge', () => {
     expect(content.subheadline).toBe("You don't have enough tTJR on tajir-testnet to pay for gas.");
   });
 
-  it('keeps the generic copy for any other failure, even with a balance recorded', () => {
+  it('still names the cause for INSUFFICIENT_GAS when the source chain is unknown', () => {
     const content = resolveBridgeTransactionModalContent(
-      errorState({ message: 'Internal JSON-RPC error.', nativeGasBalance: BigInt(5) }),
+      errorState({ message: 'x', code: 'INSUFFICIENT_GAS', nativeGasBalance: BigInt(0) }),
+      { ...context, fromChain: undefined }
+    );
+
+    expect(content.headline).toBe('Insufficient funds for gas');
+    expect(content.subheadline).toBe("Your wallet can't pay for this transaction's gas.");
+    expect(content.nativeBridgeUrl).toBeUndefined();
+  });
+
+  it('summarises a rejection and hides the technical details', () => {
+    const content = resolveBridgeTransactionModalContent(
+      errorState({
+        message: 'User rejected the request.',
+        details: 'User rejected the request.',
+        code: 'USER_REJECTED',
+        step: 'bridging'
+      }),
+      context
+    );
+
+    expect(content.headline).toBe('Request rejected');
+    expect(content.subheadline).toBe('You rejected the request.');
+    expect(content.technicalDetails).toBeUndefined();
+  });
+
+  it('treats an uncoded error that reads as a rejection the same way', () => {
+    const content = resolveBridgeTransactionModalContent(
+      errorState({ message: 'User rejected the request.' }),
+      context
+    );
+
+    expect(content.headline).toBe('Request rejected');
+    expect(content.technicalDetails).toBeUndefined();
+  });
+
+  it('summarises a revert, with the step and the tx hash in the technical details', () => {
+    const content = resolveBridgeTransactionModalContent(
+      errorState({
+        message: 'Approval transaction reverted',
+        code: 'REVERTED',
+        step: 'approving',
+        txHash: '0xdeadbeef'
+      }),
+      context
+    );
+
+    expect(content).toMatchObject({
+      headline: 'Transaction reverted',
+      subheadline: 'The network reverted the transaction. Please try again.',
+      technicalDetails: {
+        step: 'Approving the token',
+        text: 'Approval transaction reverted',
+        txHash: '0xdeadbeef'
+      }
+    });
+    expect(content.nativeBridgeUrl).toBeUndefined();
+  });
+
+  it('keeps the generic summary for anything else, with the raw text in the technical details', () => {
+    const content = resolveBridgeTransactionModalContent(
+      errorState({
+        message: 'An internal error was received.\n\nRequest Arguments: ...',
+        details: 'An internal error was received.\nInternal JSON-RPC error.',
+        step: 'bridging',
+        nativeGasBalance: BigInt(5)
+      }),
       context
     );
 
     expect(content).toMatchObject({
       mode: 'error',
       headline: 'Transaction failed',
-      subheadline: 'Something went wrong. Please try again.'
+      subheadline: 'Something went wrong. Please try again.',
+      technicalDetails: {
+        step: 'Sending the bridge transaction',
+        // viem's shortMessage + details, preferred over the full message.
+        text: 'An internal error was received.\nInternal JSON-RPC error.'
+      }
     });
     expect(content.nativeBridgeUrl).toBeUndefined();
   });
 
-  it('keeps the rejection copy for a user rejection', () => {
+  it('falls back to the error message when there is no separate raw text', () => {
     const content = resolveBridgeTransactionModalContent(
-      errorState({ message: 'User rejected the request.' }),
+      errorState({ message: 'Wallet not ready' }),
       context
     );
 
     expect(content.headline).toBe('Transaction failed');
-    expect(content.subheadline).toBe('You rejected the request.');
-  });
-
-  it('keeps the generic copy for INSUFFICIENT_GAS when the source chain is unknown', () => {
-    const content = resolveBridgeTransactionModalContent(
-      errorState({ message: 'x', code: 'INSUFFICIENT_GAS', nativeGasBalance: BigInt(0) }),
-      { ...context, fromChain: undefined }
-    );
-
-    expect(content.headline).toBe('Transaction failed');
+    expect(content.technicalDetails).toEqual({
+      step: undefined,
+      text: 'Wallet not ready',
+      txHash: undefined
+    });
   });
 });

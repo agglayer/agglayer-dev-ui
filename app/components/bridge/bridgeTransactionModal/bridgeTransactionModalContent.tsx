@@ -1,6 +1,11 @@
 import type { StepState } from '@/app/components/bridge/bridgeTransactionModal/bridgeStep';
 import type { AppChain } from '@/app/types/appMode';
-import type { BridgeExecutionState, BridgeStep as BridgeStepType } from '@/app/types/bridge';
+import type {
+  BridgeExecutionError,
+  BridgeExecutionState,
+  BridgeFailedStep,
+  BridgeStep as BridgeStepType
+} from '@/app/types/bridge';
 
 import { getBridgeGasFailureMessage } from '@/app/utils/gas';
 
@@ -18,6 +23,17 @@ export type BridgeTransactionModalContent = {
   // a nativeBridgeURL: where to get more of its gas token. The modal renders
   // it as a "Get more through its native bridge" link after `subheadline`.
   nativeBridgeUrl?: string;
+  // Set for a failure, except a user rejection: what the modal's collapsible
+  // "Technical details" section shows.
+  technicalDetails?: BridgeErrorTechnicalDetails;
+};
+
+export type BridgeErrorTechnicalDetails = {
+  // User-facing label of the transaction that failed.
+  step?: string;
+  // The raw text the wallet or node returned.
+  text?: string;
+  txHash?: string;
 };
 
 export type BridgeTransactionModalContext = {
@@ -48,13 +64,60 @@ const getStepState = (
   return 'idle';
 };
 
-const formatErrorMessage = (message?: string): string => {
-  if (!message) return 'Something went wrong. Please try again.';
-  const normalized = message.toLowerCase();
-  if (normalized.includes('user rejected') || normalized.includes('rejected the request')) {
-    return 'You rejected the request.';
+const FAILED_STEP_LABELS: Record<BridgeFailedStep, string> = {
+  approving: 'Approving the token',
+  bridging: 'Sending the bridge transaction'
+};
+
+// An error with no code that still reads as a rejection -- the check this
+// modal made before useBridgeExecution classified its failures.
+const isRejectionMessage = (message?: string): boolean => {
+  const normalized = message?.toLowerCase() ?? '';
+  return normalized.includes('user rejected') || normalized.includes('rejected the request');
+};
+
+// The always-visible summary of a failure: a headline naming the cause and
+// one line under it. Hand-authored copy only -- the raw error text is never
+// shown here, it goes to "Technical details".
+const resolveErrorSummary = (
+  error: BridgeExecutionError | undefined,
+  fromChain: BridgeTransactionModalContext['fromChain']
+): { headline: string; subheadline: string; nativeBridgeUrl?: string } => {
+  if (error?.code === 'INSUFFICIENT_GAS') {
+    return {
+      headline: 'Insufficient funds for gas',
+      subheadline: fromChain
+        ? `${getBridgeGasFailureMessage(fromChain, error.nativeGasBalance)}.`
+        : "Your wallet can't pay for this transaction's gas.",
+      nativeBridgeUrl: fromChain?.nativeBridgeURL
+    };
   }
-  return 'Something went wrong. Please try again.';
+  if (error?.code === 'USER_REJECTED' || (!error?.code && isRejectionMessage(error?.message))) {
+    return { headline: 'Request rejected', subheadline: 'You rejected the request.' };
+  }
+  if (error?.code === 'REVERTED') {
+    return {
+      headline: 'Transaction reverted',
+      subheadline: 'The network reverted the transaction. Please try again.'
+    };
+  }
+  return { headline: 'Transaction failed', subheadline: 'Something went wrong. Please try again.' };
+};
+
+const resolveTechnicalDetails = (
+  error: BridgeExecutionError | undefined
+): BridgeErrorTechnicalDetails | undefined => {
+  if (!error) return undefined;
+  if (error.code === 'USER_REJECTED' || (!error.code && isRejectionMessage(error.message))) {
+    return undefined;
+  }
+  const text = error.details || error.message;
+  if (!text && !error.step && !error.txHash) return undefined;
+  return {
+    step: error.step ? FAILED_STEP_LABELS[error.step] : undefined,
+    text: text || undefined,
+    txHash: error.txHash
+  };
 };
 
 export const resolveBridgeTransactionModalContent = (
@@ -83,28 +146,18 @@ export const resolveBridgeTransactionModalContent = (
     };
   }
 
-  if (currentStep === 'error' && error?.code === 'INSUFFICIENT_GAS' && fromChain) {
+  if (currentStep === 'error') {
+    const summary = resolveErrorSummary(error, fromChain);
     return {
       mode: 'error',
-      headline: 'Not enough gas',
-      subheadline: `${getBridgeGasFailureMessage(fromChain, error.nativeGasBalance)}.`,
+      headline: summary.headline,
+      subheadline: summary.subheadline,
       showLoader: false,
       shouldAlternateHeadline: false,
       approveStepState,
       bridgeStepState,
-      nativeBridgeUrl: fromChain.nativeBridgeURL
-    };
-  }
-
-  if (currentStep === 'error') {
-    return {
-      mode: 'error',
-      headline: 'Transaction failed',
-      subheadline: formatErrorMessage(error?.message),
-      showLoader: false,
-      shouldAlternateHeadline: false,
-      approveStepState,
-      bridgeStepState
+      nativeBridgeUrl: summary.nativeBridgeUrl,
+      technicalDetails: resolveTechnicalDetails(error)
     };
   }
 

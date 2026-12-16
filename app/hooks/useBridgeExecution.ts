@@ -1,6 +1,6 @@
 'use client';
 
-import type { BridgeErrorCode, BridgeExecutionState } from '@/app/types/bridge';
+import type { BridgeErrorCode, BridgeExecutionState, BridgeFailedStep } from '@/app/types/bridge';
 import type { Token } from '@/app/types/token';
 import type { Hex } from 'viem';
 
@@ -13,7 +13,12 @@ import { isValidEthereumAddress } from '@/app/utils/address';
 import { getNetworkId } from '@/app/utils/chains';
 import { normalize } from '@/app/utils/format';
 import { BRIDGE_GAS_BUFFER, mapTransactionRequest } from '@/app/utils/transaction';
-import { isInsufficientFundsError, isUserRejectionError } from '@/app/utils/walletErrors';
+import {
+  getRawErrorText,
+  isInsufficientFundsError,
+  isRevertError,
+  isUserRejectionError
+} from '@/app/utils/walletErrors';
 import { useCallback, useState } from 'react';
 import { usePublicClient, useSendTransaction } from 'wagmi';
 
@@ -80,6 +85,9 @@ export const useBridgeExecution = (params: { fromChainId: number }) => {
 
       let localApprovalHash: Hex | undefined;
       let localBridgeHash: Hex | undefined;
+      // Which transaction of the flow is being attempted, so a failure can
+      // say where it happened.
+      let failedStep: BridgeFailedStep = args.needsApproval ? 'approving' : 'bridging';
 
       try {
         if (!bridgeAddress || !isValidEthereumAddress(bridgeAddress)) {
@@ -136,13 +144,19 @@ export const useBridgeExecution = (params: { fromChainId: number }) => {
               isExecuting: false,
               currentStep: 'error',
               approvalTxHash: localApprovalHash,
-              error: { message: 'Approval transaction reverted', txHash: localApprovalHash }
+              error: {
+                message: 'Approval transaction reverted',
+                txHash: localApprovalHash,
+                code: 'REVERTED',
+                step: 'approving'
+              }
             });
             return;
           }
 
           setState((prev) => ({ ...prev, currentStep: 'bridging' }));
         }
+        failedStep = 'bridging';
 
         // Bridge step
         const bridgeTx = args.isNative
@@ -201,7 +215,12 @@ export const useBridgeExecution = (params: { fromChainId: number }) => {
             currentStep: 'error',
             approvalTxHash: localApprovalHash,
             bridgeTxHash: localBridgeHash,
-            error: { message: 'Bridge transaction reverted', txHash: localBridgeHash }
+            error: {
+              message: 'Bridge transaction reverted',
+              txHash: localBridgeHash,
+              code: 'REVERTED',
+              step: 'bridging'
+            }
           });
           return;
         }
@@ -218,19 +237,23 @@ export const useBridgeExecution = (params: { fromChainId: number }) => {
         console.error('[bridge-execution]', error);
         const message = error instanceof Error ? error.message : 'Transaction failed';
 
-        // Was it gas? The modal can then say so instead of its generic copy.
-        // Two signals, neither needed when the user simply rejected the
-        // prompt:
-        //  - the error itself (viem's InsufficientFundsError, or a node's
-        //    known wording) -- see isInsufficientFundsError;
-        //  - the wallet's real native balance on the source chain, re-read
-        //    now: 0 means it could not have paid for anything, whatever an
-        //    opaque wallet/node message said. On a custom gas token chain
-        //    this is NOT the balance the form displays (that is WETH).
-        // A failed re-read leaves the balance undefined and changes nothing.
+        // Classify the cause, so the modal can name it instead of showing
+        // only generic copy (the raw text goes to its "Technical details"):
+        //  - a rejected wallet prompt -- nothing else is looked at;
+        //  - gas: the error itself (viem's InsufficientFundsError, or a
+        //    node's known wording -- see isInsufficientFundsError), or the
+        //    wallet's real native balance on the source chain, re-read now,
+        //    being 0: it could not have paid for anything, whatever an opaque
+        //    wallet/node message said. On a custom gas token chain this is
+        //    NOT the balance the form displays (that is WETH). A failed
+        //    re-read leaves the balance undefined and changes nothing;
+        //  - a revert of the transaction's simulation;
+        //  - anything else: no code.
         let code: BridgeErrorCode | undefined;
         let nativeGasBalance: bigint | undefined;
-        if (!isUserRejectionError(error)) {
+        if (isUserRejectionError(error)) {
+          code = 'USER_REJECTED';
+        } else {
           try {
             nativeGasBalance = BigInt(await native.getNativeBalance(walletAddress, fromChainId));
           } catch {
@@ -238,6 +261,8 @@ export const useBridgeExecution = (params: { fromChainId: number }) => {
           }
           if (isInsufficientFundsError(error) || nativeGasBalance === BigInt(0)) {
             code = 'INSUFFICIENT_GAS';
+          } else if (isRevertError(error)) {
+            code = 'REVERTED';
           }
         }
 
@@ -249,6 +274,8 @@ export const useBridgeExecution = (params: { fromChainId: number }) => {
           error: {
             message,
             txHash: localBridgeHash ?? localApprovalHash,
+            step: failedStep,
+            details: getRawErrorText(error),
             ...(code ? { code } : {}),
             ...(nativeGasBalance !== undefined ? { nativeGasBalance } : {})
           }

@@ -145,6 +145,31 @@ export const BridgeTransactionModal = ({
               .
             </p>
           )}
+          {content.technicalDetails && (
+            <details className="w-full text-left text-sm" data-test-id="bridge-error-details">
+              <summary className="cursor-pointer text-grey hover:text-foreground">
+                Technical details
+              </summary>
+              <div className="mt-2 space-y-1 rounded-lg bg-surface-muted p-3 text-xs text-grey">
+                {content.technicalDetails.step && (
+                  <p>
+                    <span className="font-semibold">Step:</span> {content.technicalDetails.step}
+                  </p>
+                )}
+                {content.technicalDetails.text && (
+                  <p className="break-words whitespace-pre-wrap">
+                    <span className="font-semibold">Error:</span> {content.technicalDetails.text}
+                  </p>
+                )}
+                {content.technicalDetails.txHash && (
+                  <p className="break-all">
+                    <span className="font-semibold">Transaction:</span>{' '}
+                    {content.technicalDetails.txHash}
+                  </p>
+                )}
+              </div>
+            </details>
+          )}
           {state.error?.txHash && explorerUrl && (
             <a
               href={`${explorerUrl}/tx/${state.error.txHash}`}

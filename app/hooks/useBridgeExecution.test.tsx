@@ -294,12 +294,17 @@ describe('useBridgeExecution — bridge send gas buffer and revert diagnostics',
       '[bridge-execution] bridge transaction reverted',
       expect.objectContaining({ txHash: '0xdeadbeef' })
     );
-    expect(result.current.state.error?.message).toBe('Bridge transaction reverted');
+    expect(result.current.state.error).toEqual({
+      message: 'Bridge transaction reverted',
+      txHash: '0xdeadbeef',
+      code: 'REVERTED',
+      step: 'bridging'
+    });
     consoleError.mockRestore();
   });
 });
 
-describe('useBridgeExecution — classifying a failure as INSUFFICIENT_GAS', () => {
+describe('useBridgeExecution — classifying a failure', () => {
   beforeEach(() => {
     vi.clearAllMocks();
   });
@@ -341,7 +346,12 @@ describe('useBridgeExecution — classifying a failure as INSUFFICIENT_GAS', () 
     const { error } = await failBridge({ error: thrown, getNativeBalance });
 
     expect(error?.code).toBe('INSUFFICIENT_GAS');
+    expect(error?.step).toBe('bridging');
     expect(error?.nativeGasBalance).toBe(BigInt('100000000000000'));
+    // The raw text for "Technical details": viem's shortMessage + details,
+    // without the request dump of its full message.
+    expect(error?.details).toContain('exceeds the balance of the account');
+    expect(error?.details).not.toContain('Request Arguments');
     // The wallet's REAL native balance on the source chain, not WETH.
     expect(getNativeBalance).toHaveBeenCalledWith(USER_ADDRESS, FROM_CHAIN_ID);
   });
@@ -365,6 +375,7 @@ describe('useBridgeExecution — classifying a failure as INSUFFICIENT_GAS', () 
     expect(error?.code).toBe('INSUFFICIENT_GAS');
     expect(error?.nativeGasBalance).toBe(BigInt(0));
     expect(error?.message).toBe('Internal JSON-RPC error.');
+    expect(error?.details).toBe('Internal JSON-RPC error.');
   });
 
   it('leaves an opaque failure unclassified when the wallet does hold gas', async () => {
@@ -372,6 +383,20 @@ describe('useBridgeExecution — classifying a failure as INSUFFICIENT_GAS', () 
 
     expect(error?.code).toBeUndefined();
     expect(error?.message).toBe('Internal JSON-RPC error.');
+    expect(error?.details).toBe('Internal JSON-RPC error.');
+    expect(error?.step).toBe('bridging');
+  });
+
+  it('classifies a reverted simulation as REVERTED, never as insufficient funds', async () => {
+    // A missing approve surfaces like this; "allowance" here is the ERC-20
+    // one, unrelated to geth's "gas required exceeds allowance" gas cap.
+    const { error } = await failBridge({
+      error: new Error('execution reverted: ERC20: insufficient allowance'),
+      failAtBuild: true
+    });
+
+    expect(error?.code).toBe('REVERTED');
+    expect(error?.details).toBe('execution reverted: ERC20: insufficient allowance');
   });
 
   it('changes nothing when the balance re-read fails', async () => {
@@ -379,7 +404,12 @@ describe('useBridgeExecution — classifying a failure as INSUFFICIENT_GAS', () 
       error: new Error('Internal JSON-RPC error.'),
       getNativeBalance: vi.fn().mockRejectedValue(new Error('HTTP error 403'))
     });
-    expect(opaque.error).toEqual({ message: 'Internal JSON-RPC error.', txHash: undefined });
+    expect(opaque.error).toEqual({
+      message: 'Internal JSON-RPC error.',
+      txHash: undefined,
+      step: 'bridging',
+      details: 'Internal JSON-RPC error.'
+    });
 
     // ...and an error that is recognisable on its own is still classified.
     const recognised = await failBridge({
@@ -390,7 +420,7 @@ describe('useBridgeExecution — classifying a failure as INSUFFICIENT_GAS', () 
     expect(recognised.error?.nativeGasBalance).toBeUndefined();
   });
 
-  it('never classifies a user rejection, and does not re-read the balance for it', async () => {
+  it('classifies a user rejection as such, without re-reading the balance, even with no gas', async () => {
     const getNativeBalance = vi.fn().mockResolvedValue('0');
 
     const { error } = await failBridge({
@@ -398,7 +428,13 @@ describe('useBridgeExecution — classifying a failure as INSUFFICIENT_GAS', () 
       getNativeBalance
     });
 
-    expect(error).toEqual({ message: 'User rejected the request.', txHash: undefined });
+    expect(error).toEqual({
+      message: 'User rejected the request.',
+      txHash: undefined,
+      step: 'bridging',
+      details: 'User rejected the request.',
+      code: 'USER_REJECTED'
+    });
     expect(getNativeBalance).not.toHaveBeenCalled();
   });
 });

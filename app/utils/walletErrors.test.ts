@@ -8,7 +8,9 @@ import {
 import { describe, expect, it } from 'vitest';
 
 import {
+  getRawErrorText,
   isInsufficientFundsError,
+  isRevertError,
   isUserRejectionError,
   isUserRejectionMessage
 } from './walletErrors';
@@ -123,8 +125,16 @@ describe('isInsufficientFundsError', () => {
     ).toBe(true);
   });
 
-  it('does not match an ERC-20 revert about the token balance', () => {
-    expect(isInsufficientFundsError(new Error('ERC20: transfer amount exceeds balance'))).toBe(
+  it.each([
+    'ERC20: transfer amount exceeds balance',
+    // A missing approve: an execution revert about the TOKEN allowance, not
+    // geth's "gas required exceeds allowance" gas cap.
+    'execution reverted: ERC20: insufficient allowance',
+    'ERC20: insufficient allowance',
+    'execution reverted: amount exceeds balance'
+  ])('does not match a revert about the bridged token %#', (message) => {
+    expect(isInsufficientFundsError(new Error(message))).toBe(false);
+    expect(isInsufficientFundsError(new Error('Failed', { cause: new Error(message) }))).toBe(
       false
     );
   });
@@ -137,5 +147,54 @@ describe('isInsufficientFundsError', () => {
     expect(isInsufficientFundsError(new BaseError('Something else'))).toBe(false);
     expect(isInsufficientFundsError(undefined)).toBe(false);
     expect(isInsufficientFundsError('insufficient funds')).toBe(false);
+  });
+});
+
+describe('isRevertError', () => {
+  it('matches a node revert, with or without a reason, anywhere in the cause chain', () => {
+    expect(isRevertError(new Error('execution reverted'))).toBe(true);
+    expect(isRevertError(new Error('execution reverted: ERC20: insufficient allowance'))).toBe(
+      true
+    );
+    expect(
+      isRevertError(new Error('Failed to estimate gas', { cause: new Error('Execution reverted') }))
+    ).toBe(true);
+    expect(isRevertError({ message: 'RPC error', details: 'execution reverted' })).toBe(true);
+  });
+
+  it('does not match insufficient funds, a rejection, or an unrelated failure', () => {
+    expect(isRevertError(new Error('gas required exceeds allowance (0)'))).toBe(false);
+    expect(isRevertError(new Error('insufficient funds for gas * price + value'))).toBe(false);
+    expect(isRevertError(new Error('User rejected the request.'))).toBe(false);
+    expect(isRevertError(new Error('Internal JSON-RPC error.'))).toBe(false);
+    expect(isRevertError(undefined)).toBe(false);
+  });
+});
+
+describe('getRawErrorText', () => {
+  it("uses viem's shortMessage plus details, not its full message", () => {
+    const error = new BaseError('Transaction creation failed.', {
+      details: 'insufficient funds for gas * price + value',
+      docsPath: '/docs/actions/wallet/sendTransaction'
+    });
+
+    expect(getRawErrorText(error)).toBe(
+      'Transaction creation failed.\ninsufficient funds for gas * price + value'
+    );
+    // viem's own `message` also carries the docs link and version.
+    expect(error.message).toContain('Docs:');
+    expect(getRawErrorText(error)).not.toContain('Docs:');
+  });
+
+  it("uses viem's shortMessage alone when there are no details", () => {
+    expect(getRawErrorText(new BaseError('Something failed.'))).toBe('Something failed.');
+  });
+
+  it("uses a plain error's message, a raw provider error's message, or the value itself", () => {
+    expect(getRawErrorText(new Error('Internal JSON-RPC error.'))).toBe('Internal JSON-RPC error.');
+    expect(getRawErrorText({ code: -32000, message: 'gas required exceeds allowance (0)' })).toBe(
+      'gas required exceeds allowance (0)'
+    );
+    expect(getRawErrorText('boom')).toBe('boom');
   });
 });
