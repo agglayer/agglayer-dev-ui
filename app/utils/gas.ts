@@ -35,6 +35,27 @@ export const getGasToken = (chain: GasTokenChain): { symbol?: string; decimals: 
 export const getInsufficientGasMessage = (chain: GasTokenChain & Pick<AppChain, 'name'>): string =>
   `You need ${getGasToken(chain).symbol ?? GENERIC_GAS_TOKEN_LABEL} on ${chain.name} to pay for gas`;
 
+// Copy of the bridge form's advisory shown when bridging native ETH from
+// mainnet to `chain`, a destination that declares a nativeBridgeURL (see
+// app/hooks/useBridge.ts's nativeBridgeUrl): the AggLayer bridge mints WETH
+// there, never the chain's own native token -- which is NOT necessarily ETH
+// (a custom gas token chain), so it is named through getGasToken. The message
+// is `${body} ${linkLead} <link>native bridge</link>.`; the link itself is
+// rendered by app/components/bridge/bridgeCard.tsx.
+export const getNativeBridgeAdvisory = (
+  chain: GasTokenChain & Pick<AppChain, 'name'>
+): { title: string; body: string; linkLead: string } => {
+  const { symbol } = getGasToken(chain);
+  const minted = `Bridging ETH to ${chain.name} this way mints wrapped ETH (WETH) there`;
+  return {
+    title: `You'll receive WETH on ${chain.name}`,
+    body: symbol
+      ? `${minted}. ${chain.name}'s native token, used to pay for gas, is ${symbol}.`
+      : `${minted}, not ${chain.name}'s native token, which is used to pay for gas.`,
+    linkLead: `To get ${symbol ?? GENERIC_GAS_TOKEN_LABEL}, use its`
+  };
+};
+
 // Whether a wallet holding `nativeBalance` (wei of the REAL native gas token
 // on the chain sending the transaction) can't pay for a transaction that
 // costs `gasCost` in gas and sends `value` as msg.value.

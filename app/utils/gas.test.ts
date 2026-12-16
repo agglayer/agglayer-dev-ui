@@ -6,6 +6,7 @@ import {
   GENERIC_GAS_TOKEN_LABEL,
   getGasToken,
   getInsufficientGasMessage,
+  getNativeBridgeAdvisory,
   hasCustomGasToken,
   isGasInsufficient
 } from './gas';
@@ -117,5 +118,40 @@ describe('isGasInsufficient', () => {
     expect(isGasInsufficient({ nativeBalance: BigInt(1000), gasCost, value: BigInt(901) })).toBe(
       true
     );
+  });
+});
+
+describe('getNativeBridgeAdvisory', () => {
+  it("names the destination's gas token when the chain declares gasToken", () => {
+    const chain = makeChain({
+      name: 'tajir-testnet',
+      wethToken: WETH_ADDRESS,
+      gasToken: { symbol: 'tTJR', decimals: 18 }
+    });
+    expect(getNativeBridgeAdvisory(chain)).toEqual({
+      title: "You'll receive WETH on tajir-testnet",
+      body: "Bridging ETH to tajir-testnet this way mints wrapped ETH (WETH) there. tajir-testnet's native token, used to pay for gas, is tTJR.",
+      linkLead: 'To get tTJR, use its'
+    });
+  });
+
+  it('falls back to the currency symbol when wethToken is not set', () => {
+    expect(getNativeBridgeAdvisory(makeChain({ name: 'L2' }))).toEqual({
+      title: "You'll receive WETH on L2",
+      body: "Bridging ETH to L2 this way mints wrapped ETH (WETH) there. L2's native token, used to pay for gas, is ETH.",
+      linkLead: 'To get ETH, use its'
+    });
+  });
+
+  it('uses the generic wording, and never claims ETH, on a custom gas token chain without gasToken', () => {
+    const advisory = getNativeBridgeAdvisory(
+      makeChain({ name: 'tajir-testnet', wethToken: WETH_ADDRESS })
+    );
+    expect(advisory).toEqual({
+      title: "You'll receive WETH on tajir-testnet",
+      body: "Bridging ETH to tajir-testnet this way mints wrapped ETH (WETH) there, not tajir-testnet's native token, which is used to pay for gas.",
+      linkLead: `To get ${GENERIC_GAS_TOKEN_LABEL}, use its`
+    });
+    expect(`${advisory.body} ${advisory.linkLead}`).not.toMatch(/native ETH|is ETH/);
   });
 });

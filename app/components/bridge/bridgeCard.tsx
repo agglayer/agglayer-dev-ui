@@ -19,7 +19,7 @@ import { useWrappedTokenResolution } from '@/app/hooks/useWrappedTokenResolution
 import { ZERO_ADDRESS } from '@/app/types/bridge';
 import { getBridgeCtaState } from '@/app/utils/bridge';
 import { getEtaMinutes } from '@/app/utils/chains';
-import { getInsufficientGasMessage } from '@/app/utils/gas';
+import { getInsufficientGasMessage, getNativeBridgeAdvisory } from '@/app/utils/gas';
 import { ArrowDownUp } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
@@ -66,6 +66,11 @@ const BridgeCardContent = () => {
     validationError: status.validationError,
     gasTokenSymbol: derived.gasTokenSymbol
   });
+
+  const nativeBridgeAdvisory = useMemo(
+    () => (derived.toChain ? getNativeBridgeAdvisory(derived.toChain) : undefined),
+    [derived.toChain]
+  );
 
   const handleSetDestination = (addr: string) => {
     actions.setDestination(addr);
@@ -212,27 +217,27 @@ const BridgeCardContent = () => {
           onClearDestinationAddress={actions.clearDestination}
         />
 
-        {derived.nativeBridgeUrl && (
-          <Alert
-            type="info"
-            title="You'll receive WETH, not native ETH"
-            message={
-              <>
-                Bridging ETH to {derived.toChain?.name ?? 'this network'} this way mints wrapped ETH
-                (WETH) there, not native ETH. If you want native ETH on{' '}
-                {derived.toChain?.name ?? 'this network'}, use its{' '}
-                <a
-                  href={derived.nativeBridgeUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="font-semibold underline hover:no-underline"
-                >
-                  native bridge
-                </a>{' '}
-                instead.
-              </>
-            }
-          />
+        {derived.nativeBridgeUrl && nativeBridgeAdvisory && (
+          <div data-test-id="native-bridge-advisory">
+            <Alert
+              type="info"
+              title={nativeBridgeAdvisory.title}
+              message={
+                <>
+                  {nativeBridgeAdvisory.body} {nativeBridgeAdvisory.linkLead}{' '}
+                  <a
+                    href={derived.nativeBridgeUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="font-semibold underline hover:no-underline"
+                  >
+                    native bridge
+                  </a>
+                  .
+                </>
+              }
+            />
+          </div>
         )}
 
         {status.hasInsufficientGas && derived.fromChain && (

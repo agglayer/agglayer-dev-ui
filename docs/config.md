@@ -385,7 +385,11 @@ When the user selects that chain as the **destination** while bridging
 **native ETH** (`isNative`) **from mainnet** (`fromChain.networkId === 0`),
 the bridge form shows an advisory explaining this and pointing at
 `nativeBridgeURL` (see `app/hooks/useBridge.ts`'s `nativeBridgeUrl`
-derivation and `app/components/bridge/bridgeCard.tsx`). It is purely
+derivation and `app/components/bridge/bridgeCard.tsx`). The advisory names
+the destination chain's native gas token — `gasToken.symbol` when set (see
+[`gasToken`](#gastoken-not-enough-gas-warning) below), otherwise
+`currency.symbol` if `currency.wethToken` is not set, otherwise the generic
+*"the native gas token"* — rather than assuming it is ETH. It is purely
 informational: it never disables the bridge button, blocks the flow, or
 otherwise changes what `app/hooks/useBridgeExecution.ts` does — the user can
 still bridge through this app's AggLayer flow and receive WETH if they
