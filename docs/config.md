@@ -314,7 +314,8 @@ Chains are defined in the `chains` object, keyed by an uppercase identifier:
 | `etaL1Minutes` | No | Per-chain override (minutes) of the enclosing mode's `etaL1Minutes` default: estimated bridging time when this chain is the source and the destination is L1 (a withdrawal). Omit to inherit the mode's value (see [Per-chain `etaL1Minutes`/`etaL2Minutes` override](#per-chain-etal1minutesetal2minutes-override) below). |
 | `etaL2Minutes` | No | Per-chain override (minutes) of the enclosing mode's `etaL2Minutes` default: estimated bridging time when the destination is any L2 (a deposit, or an L2-to-L2 transfer). Omit to inherit the mode's value. |
 | `bridgeAddress` | No | Per-chain override of the enclosing mode's `bridgeAddress` (see below). Omit to inherit the mode's value. |
-| `nativeBridgeURL` | No | This chain's own native/canonical bridge UI (see below). Omit for no advisory. |
+| `nativeBridgeURL` | No | This chain's own native/canonical bridge UI (see below). Omit for no advisory and no link in the "not enough gas" warning. |
+| `gasToken` | No | This chain's real native gas token, `{ symbol, decimals }` (see below). Only needed on a custom gas token chain (`currency.wethToken` set). |
 | `autoclaim` | No | Per-chain override of the global `autoclaim` block, same shape (see [Per-chain `autoclaim` override](#per-chain-autoclaim-override) below). Omit to use the global config. |
 
 #### `currency.address` override
@@ -394,6 +395,54 @@ The condition is intentionally narrow — only mainnet-origin native ETH
 triggers it, not every route into that chain, and not an ERC-20 selected as
 the token — so setting this never surfaces the advisory for routes where it
 wouldn't apply.
+
+#### `gasToken` ("not enough gas" warning)
+
+Before a bridge or a manual claim is sent, the app checks that the connected
+wallet can pay for gas on the chain that sends the transaction — the source
+chain for a bridge, the destination chain for a claim. The check always reads
+the wallet's **real native balance** there, also on a `currency.wethToken`
+chain, where the balance the form displays is WETH and says nothing about
+gas.
+
+- **Bridge form** (`app/hooks/useBridge.ts`): the `INSUFFICIENT_GAS`
+  validation error disables the bridge button and shows a warning such as
+  *"You need tTJR on tajir-testnet to pay for gas"*. It triggers when the
+  native balance is `0`, or below the form's own fee estimate (the same one
+  the "Max" amount reserves). A native bridge on a standard chain sends the
+  amount as `msg.value`, so there the balance has to cover amount + gas.
+- **Manual claim** (`app/hooks/useClaimExecution.ts`): the claim stops with
+  the same message, before anything is sent to the wallet, when the native
+  balance is `0` or below the claim's estimated gas × the current gas price.
+
+If the balance, the estimate or the gas price can't be read, the app never
+blocks on it: without an estimate only a `0` balance is reported, and without
+a balance nothing is.
+
+The optional chain-level `gasToken` field (a sibling of `currency`, not
+inside it) makes that warning specific:
+`{ "symbol": string, "decimals": integer ≥ 0 }`, no other keys. It names the
+token the wallet pays gas in. Set it on a custom gas token chain: there
+`currency` describes the bridge's WETH, so nothing else in the config names
+the gas token. It is also used for the fee estimate shown in the bridge form.
+When omitted, the app uses `currency.symbol` if `currency.wethToken` is not
+set, and the generic wording *"the native gas token"* if it is. It never
+changes which balance is checked.
+
+When the chain that sends the transaction also sets `nativeBridgeURL` (see
+above), the warning links to it as the place to get that gas token: *"You
+need tTJR on tajir-testnet to pay for gas. Get it through its native
+bridge."* Without it the warning carries no link.
+
+```json
+"TAJIR_TESTNET": {
+  "currency": { "name": "Ether", "symbol": "ETH", "decimals": 18, "wethToken": "0x…" },
+  "gasToken": { "symbol": "tTJR", "decimals": 18 },
+  "nativeBridgeURL": "https://bridge.example.com"
+}
+```
+
+(Excerpt: the other required chain fields are omitted.)
 
 #### Per-chain `bridgeAddress` override
 

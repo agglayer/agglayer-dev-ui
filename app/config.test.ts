@@ -304,6 +304,31 @@ describe('buildAppConfig — chains.<key>.currency.wethToken (displayed-balance 
   });
 });
 
+describe('buildAppConfig — chains.<key>.gasToken (insufficient gas warning)', () => {
+  it('is undefined when omitted', () => {
+    const resolved = buildAppConfig(buildConfigJson());
+
+    const [devnetL1] = resolved.appModeConfig.devnet.chains as [AppChain, ...AppChain[]];
+    expect(devnetL1.gasToken).toBeUndefined();
+  });
+
+  it("carries a chain's own gasToken through verbatim", () => {
+    const configJson = buildConfigJson();
+    configJson.chains.DEVNET_L2_001 = chain({
+      id: 20201,
+      name: 'Devnet L2-001',
+      networkId: 1,
+      gasToken: { symbol: 'tTJR', decimals: 18 }
+    });
+
+    const resolved = buildAppConfig(configJson);
+
+    const [devnetL1, devnetL2001] = resolved.appModeConfig.devnet.chains as [AppChain, AppChain];
+    expect(devnetL2001.gasToken).toEqual({ symbol: 'tTJR', decimals: 18 });
+    expect(devnetL1.gasToken).toBeUndefined();
+  });
+});
+
 describe('buildAppConfig — chains.<key>.nativeBridgeURL (native-bridge advisory)', () => {
   it('is undefined when nativeBridgeURL is omitted', () => {
     const resolved = buildAppConfig(buildConfigJson());

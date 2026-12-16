@@ -223,6 +223,59 @@ describe('parseConfigOrThrow — chains.<key>.currency.wethToken (optional displ
   });
 });
 
+describe('parseConfigOrThrow — chains.<key>.gasToken (optional native gas token description)', () => {
+  it('passes when gasToken is omitted', () => {
+    expect(() => parseConfigOrThrow(buildConfig())).not.toThrow();
+  });
+
+  it('passes when gasToken is a well-formed { symbol, decimals }', () => {
+    const config = buildConfig();
+    config.chains.DEVNET_L2_001.gasToken = { symbol: 'tTJR', decimals: 18 };
+
+    expect(() => parseConfigOrThrow(config)).not.toThrow();
+  });
+
+  it('rejects a gasToken without decimals', () => {
+    const config = buildConfig();
+    config.chains.DEVNET_L2_001.gasToken = { symbol: 'tTJR' };
+
+    expect(() => parseConfigOrThrow(config)).toThrow();
+  });
+
+  it('rejects a gasToken with an empty symbol', () => {
+    const config = buildConfig();
+    config.chains.DEVNET_L2_001.gasToken = { symbol: ' ', decimals: 18 };
+
+    expect(() => parseConfigOrThrow(config)).toThrow();
+  });
+
+  it('rejects negative or non-integer gasToken decimals', () => {
+    for (const decimals of [-1, 1.5, '18']) {
+      const config = buildConfig();
+      config.chains.DEVNET_L2_001.gasToken = { symbol: 'tTJR', decimals };
+
+      expect(() => parseConfigOrThrow(config)).toThrow();
+    }
+  });
+
+  it('rejects unknown keys inside gasToken (strict)', () => {
+    const config = buildConfig();
+    config.chains.DEVNET_L2_001.gasToken = { symbol: 'tTJR', decimals: 18, name: 'Tajir' };
+
+    expect(() => parseConfigOrThrow(config)).toThrow();
+  });
+
+  it('rejects gasToken nested inside currency instead of at chain level', () => {
+    const config = buildConfig();
+    config.chains.DEVNET_L2_001.currency = {
+      ...config.chains.DEVNET_L2_001.currency,
+      gasToken: { symbol: 'tTJR', decimals: 18 }
+    };
+
+    expect(() => parseConfigOrThrow(config)).toThrow();
+  });
+});
+
 describe('parseConfigOrThrow — chains.<key>.nativeBridgeURL (optional native-bridge advisory)', () => {
   it('passes when nativeBridgeURL is omitted', () => {
     expect(() => parseConfigOrThrow(buildConfig())).not.toThrow();

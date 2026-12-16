@@ -4,6 +4,7 @@ import type {
   jsonAppModeConfigSchema,
   jsonChainConfigSchema,
   jsonConfigSchema,
+  JsonGasTokenConfigSchema,
   JsonNativeCurrencyConfigSchema
 } from '@/config/configSchema.mjs';
 import type { Chain } from 'wagmi/chains';
@@ -39,11 +40,14 @@ export type ChainEntryParams = {
   nativeCurrencyWethToken?: string;
   // config.json's chains.<key>.nativeBridgeURL, verbatim, possibly unset.
   nativeBridgeURL?: string;
+  // config.json's chains.<key>.gasToken, verbatim, possibly unset.
+  gasToken?: JsonGasTokenConfig;
   // config.json's chains.<key>.autoclaim, verbatim, possibly unset.
   autoclaim?: JsonAutoclaimConfig;
 };
 
 export type JsonNativeCurrencyConfig = z.infer<typeof JsonNativeCurrencyConfigSchema>;
+export type JsonGasTokenConfig = z.infer<typeof JsonGasTokenConfigSchema>;
 export type JsonChainConfig = z.infer<typeof jsonChainConfigSchema>;
 export type JsonAppModeConfig = z.infer<typeof jsonAppModeConfigSchema>;
 export type JsonConfig = z.infer<typeof jsonConfigSchema>;

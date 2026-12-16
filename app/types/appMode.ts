@@ -1,4 +1,4 @@
-import type { JsonAutoclaimConfig } from '@/app/types/config';
+import type { JsonAutoclaimConfig, JsonGasTokenConfig } from '@/app/types/config';
 import type { APP_MODES } from '@/config/appModes.mjs';
 
 export type AppMode = (typeof APP_MODES)[number];
@@ -45,8 +45,15 @@ export type AppChain = {
   // config.json's chains.<key>.nativeBridgeURL, verbatim, possibly unset --
   // this chain's own native bridge, needed because the AggLayer bridge can
   // only mint wrapped ETH (wethToken above) here, never native currency. See
-  // app/hooks/useBridge.ts's nativeBridgeUrl derivation.
+  // app/hooks/useBridge.ts's nativeBridgeUrl derivation. Also linked from the
+  // "insufficient gas" warning as the place to get this chain's gas token.
   nativeBridgeURL?: string;
+  // config.json's chains.<key>.gasToken, verbatim, possibly unset -- this
+  // chain's REAL native gas token, which `nativeCurrency` above does not
+  // describe on a custom gas token chain (there it describes the bridge's
+  // WETH). Never read it directly: app/utils/gas.ts's getGasToken applies the
+  // fallback for chains that leave it unset.
+  gasToken?: JsonGasTokenConfig;
   // config.json's chains.<key>.autoclaim, verbatim (no defaults applied),
   // possibly unset. Read only via app/utils/autoclaim.ts's
   // getAutoclaimRouteConfig, which layers it over the global autoclaim config.
