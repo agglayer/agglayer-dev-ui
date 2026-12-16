@@ -83,15 +83,28 @@ export type ClaimFailedStep =
   | 'validating-configuration'
   | 'checking-claim-status'
   | 'fetching-claim-proof'
+  | 'checking-gas-balance'
   | 'building-claim-transaction'
   | 'sending-transaction'
   | 'confirming-transaction';
+
+// Machine-readable reason for a claim error whose `message` is hand-authored
+// and safe to show verbatim (unlike a thrown error's message) -- lets
+// claimResultModal.tsx render it instead of its generic copy.
+export type ClaimErrorCode = 'INSUFFICIENT_GAS';
+
+export type ClaimExecutionError = {
+  message: string;
+  txHash?: Hex;
+  step?: ClaimFailedStep;
+  code?: ClaimErrorCode;
+};
 
 export interface ClaimExecutionState {
   isExecuting: boolean;
   currentStep: ClaimStep;
   claimTxHash?: Hex;
-  error?: { message: string; txHash?: Hex; step?: ClaimFailedStep };
+  error?: ClaimExecutionError;
   transactionId?: string;
   destinationChainId?: number;
 }
@@ -101,5 +114,5 @@ export type ClaimExecutionResult = {
   transactionId: string;
   destinationChainId: number;
   claimTxHash?: Hex;
-  error?: { message: string; txHash?: Hex; step?: ClaimFailedStep };
+  error?: ClaimExecutionError;
 };

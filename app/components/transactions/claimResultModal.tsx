@@ -1,6 +1,6 @@
 'use client';
 
-import type { ClaimFailedStep } from '@/app/types/transaction';
+import type { ClaimErrorCode, ClaimFailedStep } from '@/app/types/transaction';
 
 import { Button } from '@/app/components/ui/button';
 import { Modal } from '@/app/components/ui/modal';
@@ -19,6 +19,12 @@ interface ClaimResultModalProps {
   explorerUrl?: string;
   errorMessage?: string;
   errorStep?: ClaimFailedStep;
+  // Set by useClaimExecution for an error whose message is hand-authored and
+  // meant to be shown verbatim -- today only INSUFFICIENT_GAS.
+  errorCode?: ClaimErrorCode;
+  // The destination chain's config.json nativeBridgeURL, linked from the
+  // INSUFFICIENT_GAS message when set, as the place to get its gas token.
+  nativeBridgeUrl?: string;
 }
 
 // User-facing label for each step useClaimExecution can fail at, shown in the
@@ -30,6 +36,7 @@ const CLAIM_FAILED_STEP_LABELS: Record<ClaimFailedStep, string> = {
   'validating-configuration': 'Validating bridge configuration',
   'checking-claim-status': 'Checking whether the deposit was already claimed',
   'fetching-claim-proof': 'Fetching the claim proof',
+  'checking-gas-balance': 'Checking the wallet can pay for gas',
   'building-claim-transaction': 'Building the claim transaction',
   'sending-transaction': 'Sending the claim transaction',
   'confirming-transaction': 'Confirming the claim transaction'
@@ -53,19 +60,44 @@ export const ClaimResultModal = ({
   claimTxHash,
   explorerUrl,
   errorMessage,
-  errorStep
+  errorStep,
+  errorCode,
+  nativeBridgeUrl
 }: ClaimResultModalProps) => {
   if (!status) return null;
 
   const txExplorerUrl = explorerUrl && claimTxHash ? `${explorerUrl}/tx/${claimTxHash}` : undefined;
   const userRejected = isUserRejectionMessage(errorMessage);
   const alreadyClaimed = isAlreadyClaimed(errorMessage);
+  const insufficientGas = errorCode === 'INSUFFICIENT_GAS';
   const supportUrl = getExternalLinks().CONTACT_SUPPORT;
   const hasSupportUrl = !!supportUrl?.trim();
 
   const getErrorMessage = () => {
     if (userRejected) return 'User rejected the request.';
     if (alreadyClaimed) return 'Your funds have already arrived at the destination address.';
+    if (insufficientGas) {
+      return (
+        <>
+          {errorMessage}.
+          {nativeBridgeUrl && (
+            <>
+              {' '}
+              Get it through its{' '}
+              <a
+                href={nativeBridgeUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-blue hover:underline"
+              >
+                native bridge
+              </a>
+              .
+            </>
+          )}
+        </>
+      );
+    }
     if (!hasSupportUrl) return 'Something went wrong. Please try again.';
 
     return (
@@ -108,12 +140,14 @@ export const ClaimResultModal = ({
           <>
             <CircleX aria-hidden className="size-12 text-red" />
             <div className="space-y-2">
-              <h2 className="text-xl font-bold">Claim failed</h2>
+              <h2 className="text-xl font-bold">
+                {insufficientGas ? 'Not enough gas' : 'Claim failed'}
+              </h2>
               <p className="text-sm text-grey">{getErrorMessage()}</p>
             </div>
           </>
         )}
-        {status === 'error' && !userRejected && (errorStep || errorMessage) && (
+        {status === 'error' && !userRejected && !insufficientGas && (errorStep || errorMessage) && (
           <details className="w-full text-left text-sm" data-test-id="claim-error-details">
             <summary className="cursor-pointer text-grey hover:text-foreground">
               Technical details
