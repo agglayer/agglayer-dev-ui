@@ -7,6 +7,7 @@ export type BridgeValidationError =
   | 'NO_TOKEN_SELECTED'
   | 'INVALID_AMOUNT'
   | 'INSUFFICIENT_BALANCE'
+  | 'INSUFFICIENT_GAS'
   | 'SAME_CHAIN'
   | 'INVALID_DESTINATION';
 

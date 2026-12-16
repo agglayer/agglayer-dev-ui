@@ -19,6 +19,7 @@ import { useWrappedTokenResolution } from '@/app/hooks/useWrappedTokenResolution
 import { ZERO_ADDRESS } from '@/app/types/bridge';
 import { getBridgeCtaState } from '@/app/utils/bridge';
 import { getEtaMinutes } from '@/app/utils/chains';
+import { getInsufficientGasMessage } from '@/app/utils/gas';
 import { ArrowDownUp } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
@@ -55,11 +56,15 @@ const BridgeCardContent = () => {
   );
 
   const isLoading =
-    status.isLoadingAllowance || status.isLoadingBalance || execution.state.isExecuting;
+    status.isLoadingAllowance ||
+    status.isLoadingBalance ||
+    status.isLoadingGasBalance ||
+    execution.state.isExecuting;
   const ctaState = getBridgeCtaState({
     isConnected: derived.isConnected,
     isLoading,
-    validationError: status.validationError
+    validationError: status.validationError,
+    gasTokenSymbol: derived.gasTokenSymbol
   });
 
   const handleSetDestination = (addr: string) => {
@@ -230,6 +235,35 @@ const BridgeCardContent = () => {
           />
         )}
 
+        {status.hasInsufficientGas && derived.fromChain && (
+          <div data-test-id="insufficient-gas-warning">
+            <Alert
+              type="warning"
+              title="Not enough gas"
+              message={
+                <>
+                  {getInsufficientGasMessage(derived.fromChain)}.
+                  {derived.fromChain.nativeBridgeURL && (
+                    <>
+                      {' '}
+                      Get it through its{' '}
+                      <a
+                        href={derived.fromChain.nativeBridgeURL}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="font-semibold underline hover:no-underline"
+                      >
+                        native bridge
+                      </a>
+                      .
+                    </>
+                  )}
+                </>
+              }
+            />
+          </div>
+        )}
+
         <button
           type="button"
           onClick={handleBridgeClick}
@@ -243,7 +277,7 @@ const BridgeCardContent = () => {
           <EstimationInfo
             etaMinutes={getEtaMinutes(derived.fromChain, derived.toChain.networkId)}
             fee={gasEstimate.feeFormatted}
-            nativeSymbol={derived.fromChain.nativeCurrency.symbol}
+            nativeSymbol={derived.gasTokenSymbol ?? derived.fromChain.nativeCurrency.symbol}
             isLoading={gasEstimate.isLoading}
           />
         )}
