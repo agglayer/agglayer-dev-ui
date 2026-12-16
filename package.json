@@ -45,7 +45,7 @@
   },
   "devDependencies": {
     "@commitlint/cli": "^19.0.0",
-    "@commitlint/config-conventional": "^19.0.0",
+    "@commitlint/config-conventional": "^21.2.4",
     "@next/env": "^16.4.6",
     "@playwright/test": "^1.57.0",
     "@polygonlabs/apps-team-lint": "^2.1.0",
