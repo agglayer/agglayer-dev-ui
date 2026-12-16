@@ -83,7 +83,7 @@ export const ClaimResultModal = ({
           {nativeBridgeUrl && (
             <>
               {' '}
-              Get it through its{' '}
+              Get more through its{' '}
               <a
                 href={nativeBridgeUrl}
                 target="_blank"

@@ -270,10 +270,12 @@ describe('useBridge — INSUFFICIENT_GAS', () => {
 
     expect(result.current.status.validationError).toBe('INSUFFICIENT_GAS');
     expect(result.current.status.isValid).toBe(false);
+    expect(result.current.status.showGasWarning).toBe(true);
+    expect(result.current.balance.nativeGas).toBe(BigInt(0));
     expect(result.current.derived.gasTokenSymbol).toBe('ETH');
   });
 
-  it('reports INSUFFICIENT_GAS when the native balance is below the estimated gas cost', () => {
+  it('only warns, without blocking, when the native balance is positive but below the approximate gas cost', () => {
     setUpGasMocks({
       chains: [l1Chain, l2ChainWithoutNativeBridge],
       token: erc20Token,
@@ -282,7 +284,10 @@ describe('useBridge — INSUFFICIENT_GAS', () => {
     });
     const { result } = renderWithAmount('0.5');
 
-    expect(result.current.status.validationError).toBe('INSUFFICIENT_GAS');
+    expect(result.current.status.validationError).toBeNull();
+    expect(result.current.status.isValid).toBe(true);
+    expect(result.current.status.showGasWarning).toBe(true);
+    expect(result.current.balance.nativeGas).toBe(GAS_COST - BigInt(1));
   });
 
   it('is valid when the native balance covers the estimated gas cost', () => {
@@ -295,7 +300,7 @@ describe('useBridge — INSUFFICIENT_GAS', () => {
     const { result } = renderWithAmount('0.5');
 
     expect(result.current.status.validationError).toBeNull();
-    expect(result.current.status.hasInsufficientGas).toBe(false);
+    expect(result.current.status.showGasWarning).toBe(false);
   });
 
   it('reports INSUFFICIENT_GAS, not INSUFFICIENT_BALANCE, on a custom gas token chain with WETH > 0 and native = 0', () => {
@@ -324,7 +329,7 @@ describe('useBridge — INSUFFICIENT_GAS', () => {
     expect(result.current.status.validationError).toBeNull();
   });
 
-  it('falls back to the zero-balance rule when there is no gas estimate', () => {
+  it('neither warns nor blocks on a positive balance when there is no gas estimate', () => {
     setUpGasMocks({
       chains: [l1Chain, l2ChainWithoutNativeBridge],
       token: erc20Token,
@@ -334,6 +339,7 @@ describe('useBridge — INSUFFICIENT_GAS', () => {
     });
     const { result } = renderWithAmount('0.5');
     expect(result.current.status.validationError).toBeNull();
+    expect(result.current.status.showGasWarning).toBe(false);
 
     setUpGasMocks({
       chains: [l1Chain, l2ChainWithoutNativeBridge],
@@ -356,19 +362,23 @@ describe('useBridge — INSUFFICIENT_GAS', () => {
     const { result } = renderWithAmount('0.5');
 
     expect(result.current.status.validationError).toBeNull();
+    expect(result.current.status.showGasWarning).toBe(false);
+    expect(result.current.balance.nativeGas).toBeUndefined();
   });
 
-  it('requires amount + gas for a native bridge on a standard chain', () => {
+  it('does not block a native bridge on a standard chain on the approximation (left to the balance / "Max" logic)', () => {
     setUpGasMocks({
       chains: [l1Chain, l2ChainWithoutNativeBridge],
       token: nativeToken,
       tokenBalance: ONE,
       nativeGasBalance: ONE
     });
-    // Covered by the balance, but leaves nothing for gas.
+    // The whole balance: covered by it, leaving nothing for gas. Same as
+    // before this check existed -- the wallet reports it at signing.
     const { result } = renderWithAmount('1');
 
-    expect(result.current.status.validationError).toBe('INSUFFICIENT_GAS');
+    expect(result.current.status.validationError).toBeNull();
+    expect(result.current.status.showGasWarning).toBe(false);
   });
 
   it('accepts the "Max" native amount, which already reserves the gas estimate', () => {
@@ -397,6 +407,6 @@ describe('useBridge — INSUFFICIENT_GAS', () => {
 
     expect(result.current.status.validationError).toBe('INSUFFICIENT_BALANCE');
     // The warning itself doesn't depend on the amount: no gas at all.
-    expect(result.current.status.hasInsufficientGas).toBe(true);
+    expect(result.current.status.showGasWarning).toBe(true);
   });
 });

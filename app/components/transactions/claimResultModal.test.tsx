@@ -8,7 +8,7 @@ vi.mock('@/app/config', () => ({
 
 import { ClaimResultModal } from './claimResultModal';
 
-const GAS_MESSAGE = 'You need tTJR on tajir-testnet to pay for gas';
+const GAS_MESSAGE = "You have 0.0001 tTJR on tajir-testnet, not enough to pay for this claim's gas";
 
 describe('ClaimResultModal — INSUFFICIENT_GAS', () => {
   it('shows the gas message verbatim, with the native bridge link when configured', () => {

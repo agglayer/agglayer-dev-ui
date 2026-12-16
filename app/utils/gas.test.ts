@@ -5,7 +5,8 @@ import { describe, expect, it } from 'vitest';
 import {
   GENERIC_GAS_TOKEN_LABEL,
   getGasToken,
-  getInsufficientGasMessage,
+  getGasBalanceMessage,
+  getInsufficientClaimGasMessage,
   getNativeBridgeAdvisory,
   hasCustomGasToken,
   isGasInsufficient
@@ -62,26 +63,63 @@ describe('getGasToken — symbol fallback', () => {
   });
 });
 
-describe('getInsufficientGasMessage', () => {
-  it('names the gas token symbol and the chain', () => {
-    const chain = makeChain({
-      name: 'tajir-testnet',
-      wethToken: WETH_ADDRESS,
-      gasToken: { symbol: 'tTJR', decimals: 18 }
-    });
-    expect(getInsufficientGasMessage(chain)).toBe('You need tTJR on tajir-testnet to pay for gas');
+describe('getGasBalanceMessage', () => {
+  const tajir = makeChain({
+    name: 'tajir-testnet',
+    wethToken: WETH_ADDRESS,
+    gasToken: { symbol: 'tTJR', decimals: 18 }
+  });
+
+  it("states the wallet's balance, the gas token symbol and the chain", () => {
+    expect(getGasBalanceMessage(tajir, BigInt(0))).toBe(
+      'You have 0 tTJR on tajir-testnet to pay for gas'
+    );
+    expect(getGasBalanceMessage(tajir, BigInt(10) ** BigInt(14))).toBe(
+      'You have 0.0001 tTJR on tajir-testnet to pay for gas'
+    );
+  });
+
+  it('formats the balance with the gas token decimals', () => {
+    const chain = makeChain({ name: 'Six', gasToken: { symbol: 'GAS', decimals: 6 } });
+    expect(getGasBalanceMessage(chain, BigInt(1_500_000))).toBe(
+      'You have 1.5 GAS on Six to pay for gas'
+    );
+  });
+
+  it('does not round a tiny balance down to 0', () => {
+    expect(getGasBalanceMessage(tajir, BigInt(1))).toMatch(/^You have < 0[.,]000001 tTJR on /);
   });
 
   it('uses the currency symbol on a standard chain', () => {
-    expect(getInsufficientGasMessage(makeChain({ name: 'Sepolia' }))).toBe(
-      'You need ETH on Sepolia to pay for gas'
+    expect(getGasBalanceMessage(makeChain({ name: 'Sepolia' }), BigInt(0))).toBe(
+      'You have 0 ETH on Sepolia to pay for gas'
     );
   });
 
   it('uses the generic wording on a custom gas token chain without gasToken', () => {
     const chain = makeChain({ name: 'tajir-testnet', wethToken: WETH_ADDRESS });
-    expect(getInsufficientGasMessage(chain)).toBe(
-      `You need ${GENERIC_GAS_TOKEN_LABEL} on tajir-testnet to pay for gas`
+    expect(getGasBalanceMessage(chain, BigInt(0))).toBe(
+      `You have 0 of ${GENERIC_GAS_TOKEN_LABEL} on tajir-testnet to pay for gas`
+    );
+  });
+});
+
+describe('getInsufficientClaimGasMessage', () => {
+  it("states the wallet's balance on the destination chain", () => {
+    const chain = makeChain({
+      name: 'tajir-testnet',
+      wethToken: WETH_ADDRESS,
+      gasToken: { symbol: 'tTJR', decimals: 18 }
+    });
+    expect(getInsufficientClaimGasMessage(chain, BigInt(10) ** BigInt(14))).toBe(
+      "You have 0.0001 tTJR on tajir-testnet, not enough to pay for this claim's gas"
+    );
+  });
+
+  it('uses the generic wording on a custom gas token chain without gasToken', () => {
+    const chain = makeChain({ name: 'tajir-testnet', wethToken: WETH_ADDRESS });
+    expect(getInsufficientClaimGasMessage(chain, BigInt(0))).toBe(
+      `You have 0 of ${GENERIC_GAS_TOKEN_LABEL} on tajir-testnet, not enough to pay for this claim's gas`
     );
   });
 });
@@ -108,16 +146,6 @@ describe('isGasInsufficient', () => {
   it('falls back to the zero-balance rule when there is no estimate', () => {
     expect(isGasInsufficient({ nativeBalance: BigInt(1) })).toBe(false);
     expect(isGasInsufficient({ nativeBalance: BigInt(1), gasCost: undefined })).toBe(false);
-  });
-
-  it('accounts for value + gas when the transaction sends native value', () => {
-    const gasCost = BigInt(100);
-    expect(isGasInsufficient({ nativeBalance: BigInt(1000), gasCost, value: BigInt(900) })).toBe(
-      false
-    );
-    expect(isGasInsufficient({ nativeBalance: BigInt(1000), gasCost, value: BigInt(901) })).toBe(
-      true
-    );
   });
 });
 

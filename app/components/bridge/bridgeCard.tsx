@@ -19,7 +19,7 @@ import { useWrappedTokenResolution } from '@/app/hooks/useWrappedTokenResolution
 import { ZERO_ADDRESS } from '@/app/types/bridge';
 import { getBridgeCtaState } from '@/app/utils/bridge';
 import { getEtaMinutes } from '@/app/utils/chains';
-import { getInsufficientGasMessage, getNativeBridgeAdvisory } from '@/app/utils/gas';
+import { getGasBalanceMessage, getNativeBridgeAdvisory } from '@/app/utils/gas';
 import { ArrowDownUp } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
@@ -240,18 +240,18 @@ const BridgeCardContent = () => {
           </div>
         )}
 
-        {status.hasInsufficientGas && derived.fromChain && (
+        {status.showGasWarning && balance.nativeGas !== undefined && derived.fromChain && (
           <div data-test-id="insufficient-gas-warning">
             <Alert
               type="warning"
               title="Not enough gas"
               message={
                 <>
-                  {getInsufficientGasMessage(derived.fromChain)}.
+                  {getGasBalanceMessage(derived.fromChain, balance.nativeGas)}.
                   {derived.fromChain.nativeBridgeURL && (
                     <>
                       {' '}
-                      Get it through its{' '}
+                      Get more through its{' '}
                       <a
                         href={derived.fromChain.nativeBridgeURL}
                         target="_blank"

@@ -409,19 +409,22 @@ the wallet's **real native balance** there, also on a `currency.wethToken`
 chain, where the balance the form displays is WETH and says nothing about
 gas.
 
-- **Bridge form** (`app/hooks/useBridge.ts`): the `INSUFFICIENT_GAS`
-  validation error disables the bridge button and shows a warning such as
-  *"You need tTJR on tajir-testnet to pay for gas"*. It triggers when the
-  native balance is `0`, or below the form's own fee estimate (the same one
-  the "Max" amount reserves). A native bridge on a standard chain sends the
-  amount as `msg.value`, so there the balance has to cover amount + gas.
-- **Manual claim** (`app/hooks/useClaimExecution.ts`): the claim stops with
-  the same message, before anything is sent to the wallet, when the native
-  balance is `0` or below the claim's estimated gas × the current gas price.
+- **Bridge form** (`app/hooks/useBridge.ts`): a warning states what the
+  wallet holds, e.g. *"You have 0 tTJR on tajir-testnet to pay for gas."*
+  - When the native balance is exactly `0`, the `INSUFFICIENT_GAS` validation
+    error also disables the bridge button: no transaction can be paid for.
+  - When the balance is positive but below the form's fee figure, the same
+    warning shows and the button stays enabled. That figure is an
+    approximation (fixed gas units per route at the current gas price), not
+    an estimate of the transaction, so it never blocks and no cost is quoted.
+- **Manual claim** (`app/hooks/useClaimExecution.ts`): the claim stops before
+  anything is sent to the wallet when the native balance is `0`, or below the
+  claim's real gas estimate × the current gas price, with a message such as
+  *"You have 0.0001 tTJR on tajir-testnet, not enough to pay for this claim's
+  gas."*
 
-If the balance, the estimate or the gas price can't be read, the app never
-blocks on it: without an estimate only a `0` balance is reported, and without
-a balance nothing is.
+If the balance can't be read, the app shows nothing and never blocks; without
+an estimate or a gas price only a `0` balance is reported.
 
 The optional chain-level `gasToken` field (a sibling of `currency`, not
 inside it) makes that warning specific:
@@ -434,9 +437,8 @@ set, and the generic wording *"the native gas token"* if it is. It never
 changes which balance is checked.
 
 When the chain that sends the transaction also sets `nativeBridgeURL` (see
-above), the warning links to it as the place to get that gas token: *"You
-need tTJR on tajir-testnet to pay for gas. Get it through its native
-bridge."* Without it the warning carries no link.
+above), the warning links to it as the place to get that gas token: *"Get
+more through its native bridge."* Without it the warning carries no link.
 
 ```json
 "TAJIR_TESTNET": {

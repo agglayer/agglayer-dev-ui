@@ -15,7 +15,7 @@ import { useWallet } from '@/app/context/walletContext';
 import { useSenderAccount } from '@/app/hooks/useSenderAccount';
 import { toClaimProof } from '@/app/services/claimProof';
 import { isValidEthereumAddress } from '@/app/utils/address';
-import { getInsufficientGasMessage, isGasInsufficient } from '@/app/utils/gas';
+import { getInsufficientClaimGasMessage, isGasInsufficient } from '@/app/utils/gas';
 import {
   buildClaimAssetParams,
   CLAIM_GAS_BUFFER,
@@ -171,11 +171,11 @@ export const useClaimExecution = (params: UseClaimExecutionParams) => {
         // which doesn't pay for gas. A failed read leaves the balance
         // undefined ("unknown") and never blocks the claim.
         failedStep = 'checking-gas-balance';
-        const reportInsufficientGas = () => {
+        const reportInsufficientGas = (balance: bigint) => {
           const error: ClaimExecutionError = {
             message: destinationChain
-              ? getInsufficientGasMessage(destinationChain)
-              : 'You need the native gas token on the destination chain to pay for gas',
+              ? getInsufficientClaimGasMessage(destinationChain, balance)
+              : "Not enough of the native gas token on the destination chain to pay for this claim's gas",
             step: 'checking-gas-balance',
             code: 'INSUFFICIENT_GAS'
           };
@@ -201,8 +201,8 @@ export const useClaimExecution = (params: UseClaimExecutionParams) => {
           }
         };
         const nativeBalance = await readNativeBalance();
-        if (isGasInsufficient({ nativeBalance })) {
-          reportInsufficientGas();
+        if (nativeBalance !== undefined && isGasInsufficient({ nativeBalance })) {
+          reportInsufficientGas(nativeBalance);
           return;
         }
 
@@ -230,8 +230,12 @@ export const useClaimExecution = (params: UseClaimExecutionParams) => {
           }
         };
         const gasCost = nativeBalance === undefined ? undefined : await estimateClaimGasCost();
-        if (gasCost !== undefined && isGasInsufficient({ nativeBalance, gasCost })) {
-          reportInsufficientGas();
+        if (
+          nativeBalance !== undefined &&
+          gasCost !== undefined &&
+          isGasInsufficient({ nativeBalance, gasCost })
+        ) {
+          reportInsufficientGas(nativeBalance);
           return;
         }
 

@@ -1,7 +1,8 @@
 import type { AppChain } from '@/app/types/appMode';
 
 import { ZERO_ADDRESS } from '@/app/types/bridge';
-import { normalize } from '@/app/utils/format';
+import { formatTokenAmount, normalize } from '@/app/utils/format';
+import { formatUnits } from 'viem';
 
 type GasTokenChain = Pick<AppChain, 'gasToken' | 'nativeCurrency'>;
 
@@ -30,10 +31,31 @@ export const getGasToken = (chain: GasTokenChain): { symbol?: string; decimals: 
   return { decimals: chain.nativeCurrency.decimals };
 };
 
-// Hand-authored, user-facing: shown verbatim by the bridge form and by the
-// manual claim's result modal.
-export const getInsufficientGasMessage = (chain: GasTokenChain & Pick<AppChain, 'name'>): string =>
-  `You need ${getGasToken(chain).symbol ?? GENERIC_GAS_TOKEN_LABEL} on ${chain.name} to pay for gas`;
+// `balance` (wei of the chain's native gas token) as user-facing text:
+// "0.0001 tTJR", or "0.0001 of the native gas token" when the gas token
+// can't be named.
+const formatGasBalance = (chain: GasTokenChain, balance: bigint): string => {
+  const { symbol, decimals } = getGasToken(chain);
+  const amount = formatTokenAmount(formatUnits(balance, decimals));
+  return symbol ? `${amount} ${symbol}` : `${amount} of ${GENERIC_GAS_TOKEN_LABEL}`;
+};
+
+// Hand-authored, user-facing: the bridge form's "not enough gas" warning.
+// States what the wallet holds rather than what the transaction would cost:
+// the form has no real estimate to quote, only a fixed-gas approximation.
+export const getGasBalanceMessage = (
+  chain: GasTokenChain & Pick<AppChain, 'name'>,
+  balance: bigint
+): string => `You have ${formatGasBalance(chain, balance)} on ${chain.name} to pay for gas`;
+
+// Hand-authored, user-facing: shown verbatim by the manual claim's result
+// modal when the wallet's `balance` on the destination chain can't pay for
+// the claim.
+export const getInsufficientClaimGasMessage = (
+  chain: GasTokenChain & Pick<AppChain, 'name'>,
+  balance: bigint
+): string =>
+  `You have ${formatGasBalance(chain, balance)} on ${chain.name}, not enough to pay for this claim's gas`;
 
 // Copy of the bridge form's advisory shown when bridging native ETH from
 // mainnet to `chain`, a destination that declares a nativeBridgeURL (see
@@ -58,21 +80,20 @@ export const getNativeBridgeAdvisory = (
 
 // Whether a wallet holding `nativeBalance` (wei of the REAL native gas token
 // on the chain sending the transaction) can't pay for a transaction that
-// costs `gasCost` in gas and sends `value` as msg.value.
+// costs `gasCost` in gas.
 //
 // - Unknown balance (still loading, or the read failed): never insufficient.
 //   A failed read must not block the user.
 // - Zero balance: always insufficient -- no transaction can be paid for.
-// - Otherwise insufficient only when the balance is below value + gasCost.
-//   An unknown/failed estimate is passed as `gasCost` undefined (or 0), which
-//   reduces this to the "zero balance" rule above plus `value` alone.
+// - Otherwise insufficient only when the balance is below gasCost. An
+//   unknown/failed estimate is passed as `gasCost` undefined (or 0), which
+//   reduces this to the "zero balance" rule above.
 export const isGasInsufficient = (params: {
   nativeBalance: bigint | undefined;
   gasCost?: bigint;
-  value?: bigint;
 }): boolean => {
-  const { nativeBalance, gasCost = BigInt(0), value = BigInt(0) } = params;
+  const { nativeBalance, gasCost = BigInt(0) } = params;
   if (nativeBalance === undefined) return false;
   if (nativeBalance === BigInt(0)) return true;
-  return nativeBalance < value + gasCost;
+  return nativeBalance < gasCost;
 };

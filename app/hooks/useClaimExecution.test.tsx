@@ -231,7 +231,9 @@ describe('useClaimExecution — AlreadyClaimed race recheck', () => {
 });
 
 describe('useClaimExecution — gas check on the destination chain', () => {
-  const GAS_PRICE = BigInt(6_000_000);
+  // 10 gwei, so the claim's cost (0.0026) is well above LOW_BALANCE below.
+  const GAS_PRICE = BigInt(10_000_000_000);
+  const LOW_BALANCE = BigInt(10) ** BigInt(14);
   const CLAIM_GAS = BigInt(200_000);
   // What the send actually carries: the SDK's estimate + CLAIM_GAS_BUFFER.
   const CLAIM_GAS_COST = (CLAIM_GAS + BigInt(60_000)) * GAS_PRICE;
@@ -292,7 +294,7 @@ describe('useClaimExecution — gas check on the destination chain', () => {
     await waitFor(() => expect(result.current.state.currentStep).toBe('error'));
     expect(getNativeBalance).toHaveBeenCalledWith(USER_ADDRESS, DESTINATION_CHAIN_ID);
     expect(result.current.state.error).toEqual({
-      message: 'You need tTJR on tajir-testnet to pay for gas',
+      message: "You have 0 tTJR on tajir-testnet, not enough to pay for this claim's gas",
       step: 'checking-gas-balance',
       code: 'INSUFFICIENT_GAS'
     });
@@ -312,7 +314,8 @@ describe('useClaimExecution — gas check on the destination chain', () => {
     setUpMocks({
       isClaimed: vi.fn().mockResolvedValue(false),
       sendTransactionAsync,
-      getNativeBalance: vi.fn().mockResolvedValue((CLAIM_GAS_COST - BigInt(1)).toString()),
+      // 0.0001 of the gas token: positive, but below the claim's cost.
+      getNativeBalance: vi.fn().mockResolvedValue(LOW_BALANCE.toString()),
       claimTx: claimTxWithGas
     });
 
@@ -320,7 +323,7 @@ describe('useClaimExecution — gas check on the destination chain', () => {
 
     await waitFor(() => expect(result.current.state.currentStep).toBe('error'));
     expect(result.current.state.error).toEqual({
-      message: 'You need ETH on Destination to pay for gas',
+      message: "You have 0.0001 ETH on Destination, not enough to pay for this claim's gas",
       step: 'checking-gas-balance',
       code: 'INSUFFICIENT_GAS'
     });
