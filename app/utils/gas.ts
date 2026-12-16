@@ -48,6 +48,18 @@ export const getGasBalanceMessage = (
   balance: bigint
 ): string => `You have ${formatGasBalance(chain, balance)} on ${chain.name} to pay for gas`;
 
+// Hand-authored, user-facing: the bridge failure modal, for a bridge that
+// failed because the wallet couldn't pay for it. Same sentence as the form's
+// warning when the balance is known; when it could not be re-read, it only
+// names the gas token.
+export const getBridgeGasFailureMessage = (
+  chain: GasTokenChain & Pick<AppChain, 'name'>,
+  balance: bigint | undefined
+): string =>
+  balance === undefined
+    ? `You don't have enough ${getGasToken(chain).symbol ?? `of ${GENERIC_GAS_TOKEN_LABEL}`} on ${chain.name} to pay for gas`
+    : getGasBalanceMessage(chain, balance);
+
 // Hand-authored, user-facing: shown verbatim by the manual claim's result
 // modal when the wallet's `balance` on the destination chain can't pay for
 // the claim.

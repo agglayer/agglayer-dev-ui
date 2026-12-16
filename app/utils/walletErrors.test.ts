@@ -1,12 +1,17 @@
 import {
   BaseError,
+  InsufficientFundsError,
   InternalRpcError,
   TransactionExecutionError,
   UserRejectedRequestError
 } from 'viem';
 import { describe, expect, it } from 'vitest';
 
-import { isUserRejectionError, isUserRejectionMessage } from './walletErrors';
+import {
+  isInsufficientFundsError,
+  isUserRejectionError,
+  isUserRejectionMessage
+} from './walletErrors';
 
 describe('isUserRejectionMessage', () => {
   it('is false for no message', () => {
@@ -85,5 +90,52 @@ describe('isUserRejectionError', () => {
     const cyclic: { message: string; cause?: unknown } = { message: 'boom' };
     cyclic.cause = cyclic;
     expect(isUserRejectionError(cyclic)).toBe(false);
+  });
+});
+
+describe('isInsufficientFundsError', () => {
+  it("detects viem's InsufficientFundsError nested in the error viem actually throws", () => {
+    // Like a rejection, it is the `cause` of a TransactionExecutionError,
+    // never the top-level error.
+    const error = new TransactionExecutionError(new InsufficientFundsError(), {
+      account: null,
+      chain: undefined
+    } as unknown as ConstructorParameters<typeof TransactionExecutionError>[1]);
+
+    expect(error).not.toBeInstanceOf(InsufficientFundsError);
+    expect(isInsufficientFundsError(error)).toBe(true);
+  });
+
+  it.each([
+    'insufficient funds for gas * price + value',
+    'err: Insufficient Funds for transfer',
+    'gas required exceeds allowance (0)',
+    'sender balance too low: max fee exceeds balance'
+  ])('matches the node wording %#', (message) => {
+    expect(isInsufficientFundsError(new Error(message))).toBe(true);
+  });
+
+  it('matches the node wording on a cause, or in a details field', () => {
+    const cause = new Error('gas required exceeds allowance (0)');
+    expect(isInsufficientFundsError(new Error('Failed to estimate gas', { cause }))).toBe(true);
+    expect(
+      isInsufficientFundsError({ message: 'RPC error', details: 'insufficient funds for gas' })
+    ).toBe(true);
+  });
+
+  it('does not match an ERC-20 revert about the token balance', () => {
+    expect(isInsufficientFundsError(new Error('ERC20: transfer amount exceeds balance'))).toBe(
+      false
+    );
+  });
+
+  it('does not match a rejection, an unrelated revert, or a non-error', () => {
+    expect(isInsufficientFundsError(new Error('User rejected the request.'))).toBe(false);
+    expect(isInsufficientFundsError(new Error('Execution reverted for an unknown reason'))).toBe(
+      false
+    );
+    expect(isInsufficientFundsError(new BaseError('Something else'))).toBe(false);
+    expect(isInsufficientFundsError(undefined)).toBe(false);
+    expect(isInsufficientFundsError('insufficient funds')).toBe(false);
   });
 });

@@ -318,6 +318,7 @@ const BridgeCardContent = () => {
           amount={form.amount || '0'}
           needsApproval={Boolean(status.needsApproval || execution.state.approvalTxHash)}
           explorerUrl={derived.fromChain.explorer}
+          fromChain={derived.fromChain}
         />
       )}
     </>

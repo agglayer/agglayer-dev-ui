@@ -1,6 +1,6 @@
 'use client';
 
-import type { BridgeExecutionState } from '@/app/types/bridge';
+import type { BridgeErrorCode, BridgeExecutionState } from '@/app/types/bridge';
 import type { Token } from '@/app/types/token';
 import type { Hex } from 'viem';
 
@@ -13,6 +13,7 @@ import { isValidEthereumAddress } from '@/app/utils/address';
 import { getNetworkId } from '@/app/utils/chains';
 import { normalize } from '@/app/utils/format';
 import { BRIDGE_GAS_BUFFER, mapTransactionRequest } from '@/app/utils/transaction';
+import { isInsufficientFundsError, isUserRejectionError } from '@/app/utils/walletErrors';
 import { useCallback, useState } from 'react';
 import { usePublicClient, useSendTransaction } from 'wagmi';
 
@@ -216,12 +217,41 @@ export const useBridgeExecution = (params: { fromChainId: number }) => {
         // formatErrorMessage) — log the real error so failures are diagnosable.
         console.error('[bridge-execution]', error);
         const message = error instanceof Error ? error.message : 'Transaction failed';
+
+        // Was it gas? The modal can then say so instead of its generic copy.
+        // Two signals, neither needed when the user simply rejected the
+        // prompt:
+        //  - the error itself (viem's InsufficientFundsError, or a node's
+        //    known wording) -- see isInsufficientFundsError;
+        //  - the wallet's real native balance on the source chain, re-read
+        //    now: 0 means it could not have paid for anything, whatever an
+        //    opaque wallet/node message said. On a custom gas token chain
+        //    this is NOT the balance the form displays (that is WETH).
+        // A failed re-read leaves the balance undefined and changes nothing.
+        let code: BridgeErrorCode | undefined;
+        let nativeGasBalance: bigint | undefined;
+        if (!isUserRejectionError(error)) {
+          try {
+            nativeGasBalance = BigInt(await native.getNativeBalance(walletAddress, fromChainId));
+          } catch {
+            nativeGasBalance = undefined;
+          }
+          if (isInsufficientFundsError(error) || nativeGasBalance === BigInt(0)) {
+            code = 'INSUFFICIENT_GAS';
+          }
+        }
+
         setState({
           isExecuting: false,
           currentStep: 'error',
           approvalTxHash: localApprovalHash,
           bridgeTxHash: localBridgeHash,
-          error: { message, txHash: localBridgeHash ?? localApprovalHash }
+          error: {
+            message,
+            txHash: localBridgeHash ?? localApprovalHash,
+            ...(code ? { code } : {}),
+            ...(nativeGasBalance !== undefined ? { nativeGasBalance } : {})
+          }
         });
       }
     },

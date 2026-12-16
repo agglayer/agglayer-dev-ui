@@ -1,4 +1,4 @@
-import { BaseError, UserRejectedRequestError } from 'viem';
+import { BaseError, InsufficientFundsError, UserRejectedRequestError } from 'viem';
 
 // EIP-1193's "User Rejected Request" error code. Every injected wallet that
 // implements the spec returns this when the user dismisses a prompt, and it
@@ -65,4 +65,44 @@ export const isUserRejectionError = (error: unknown): boolean => {
   }
   if (someCause(error, hasUserRejectedCode)) return true;
   return isUserRejectionMessage(error instanceof Error ? error.message : String(error));
+};
+
+// What nodes say when the sender can't pay for a transaction. Matched as a
+// fallback for errors viem did not map to InsufficientFundsError -- e.g. the
+// SDK's own eth_estimateGas failing with "gas required exceeds allowance
+// (0)", which is how a wallet with no native balance fails on some chains.
+const INSUFFICIENT_FUNDS_MESSAGE_FRAGMENTS = [
+  'insufficient funds',
+  'gas required exceeds allowance',
+  'exceeds balance'
+];
+
+// "exceeds balance" is also how an ERC-20 reports a transfer above the
+// holder's TOKEN balance ("ERC20: transfer amount exceeds balance") -- a
+// revert about the bridged token, not about gas.
+const TOKEN_BALANCE_REVERT_FRAGMENT = 'transfer amount exceeds balance';
+
+const hasInsufficientFundsMessage = (candidate: unknown): boolean => {
+  if (typeof candidate !== 'object' || candidate === null) return false;
+  const { message, details } = candidate as { message?: unknown; details?: unknown };
+  return [message, details].some((text) => {
+    if (typeof text !== 'string') return false;
+    const lowerText = text.toLowerCase();
+    if (lowerText.includes(TOKEN_BALANCE_REVERT_FRAGMENT)) return false;
+    return INSUFFICIENT_FUNDS_MESSAGE_FRAGMENTS.some((fragment) => lowerText.includes(fragment));
+  });
+};
+
+// Did a transaction fail because the sender can't pay for it (gas, or
+// gas + value)? Typed-first like isUserRejectionError: viem's own
+// InsufficientFundsError anywhere in the chain (it is a `cause`, never the
+// top-level error), then the known node texts on any error in the `cause`
+// chain. Approximate by nature -- a wallet with an opaque or localized
+// message is invisible to it, which is why useBridgeExecution also re-reads
+// the balance.
+export const isInsufficientFundsError = (error: unknown): boolean => {
+  if (error instanceof BaseError && error.walk((e) => e instanceof InsufficientFundsError)) {
+    return true;
+  }
+  return someCause(error, hasInsufficientFundsMessage);
 };

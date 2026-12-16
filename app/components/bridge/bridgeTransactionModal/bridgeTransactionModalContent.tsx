@@ -1,5 +1,8 @@
 import type { StepState } from '@/app/components/bridge/bridgeTransactionModal/bridgeStep';
+import type { AppChain } from '@/app/types/appMode';
 import type { BridgeExecutionState, BridgeStep as BridgeStepType } from '@/app/types/bridge';
+
+import { getBridgeGasFailureMessage } from '@/app/utils/gas';
 
 export type BridgeTransactionModalMode = 'pending' | 'success' | 'error';
 
@@ -11,6 +14,10 @@ export type BridgeTransactionModalContent = {
   shouldAlternateHeadline: boolean;
   approveStepState: StepState;
   bridgeStepState: StepState;
+  // Set only for an INSUFFICIENT_GAS failure on a source chain that declares
+  // a nativeBridgeURL: where to get more of its gas token. The modal renders
+  // it as a "Get more through its native bridge" link after `subheadline`.
+  nativeBridgeUrl?: string;
 };
 
 export type BridgeTransactionModalContext = {
@@ -18,13 +25,16 @@ export type BridgeTransactionModalContext = {
   amount: string;
   fromChainName: string;
   toChainName: string;
+  // The source chain, to explain an INSUFFICIENT_GAS failure (its gas token
+  // and native bridge). Without it that failure keeps the generic copy.
+  fromChain?: Pick<AppChain, 'name' | 'gasToken' | 'nativeCurrency' | 'nativeBridgeURL'>;
 };
 
 const getStepState = (
   step: 'approve' | 'bridge',
   currentStep: BridgeStepType,
   hasApprovalTx: boolean,
-  hasBridgeTx: boolean,
+  hasBridgeTx: boolean
 ): StepState => {
   if (step === 'approve') {
     if (currentStep === 'approving') return 'pending';
@@ -49,9 +59,9 @@ const formatErrorMessage = (message?: string): string => {
 
 export const resolveBridgeTransactionModalContent = (
   state: BridgeExecutionState,
-  context: BridgeTransactionModalContext,
+  context: BridgeTransactionModalContext
 ): BridgeTransactionModalContent => {
-  const { tokenSymbol, amount, fromChainName, toChainName } = context;
+  const { tokenSymbol, amount, fromChainName, toChainName, fromChain } = context;
   const { currentStep, isExecuting, approvalTxHash, bridgeTxHash, error } = state;
 
   const hasApprovalTx = Boolean(approvalTxHash);
@@ -69,7 +79,20 @@ export const resolveBridgeTransactionModalContent = (
       showLoader: false,
       shouldAlternateHeadline: false,
       approveStepState,
+      bridgeStepState
+    };
+  }
+
+  if (currentStep === 'error' && error?.code === 'INSUFFICIENT_GAS' && fromChain) {
+    return {
+      mode: 'error',
+      headline: 'Not enough gas',
+      subheadline: `${getBridgeGasFailureMessage(fromChain, error.nativeGasBalance)}.`,
+      showLoader: false,
+      shouldAlternateHeadline: false,
+      approveStepState,
       bridgeStepState,
+      nativeBridgeUrl: fromChain.nativeBridgeURL
     };
   }
 
@@ -81,7 +104,7 @@ export const resolveBridgeTransactionModalContent = (
       showLoader: false,
       shouldAlternateHeadline: false,
       approveStepState,
-      bridgeStepState,
+      bridgeStepState
     };
   }
 
@@ -96,7 +119,7 @@ export const resolveBridgeTransactionModalContent = (
       showLoader: true,
       shouldAlternateHeadline: isAwaitingConfirmation,
       approveStepState,
-      bridgeStepState,
+      bridgeStepState
     };
   }
 
@@ -108,7 +131,7 @@ export const resolveBridgeTransactionModalContent = (
       showLoader: true,
       shouldAlternateHeadline: isAwaitingConfirmation,
       approveStepState,
-      bridgeStepState,
+      bridgeStepState
     };
   }
 
@@ -119,6 +142,6 @@ export const resolveBridgeTransactionModalContent = (
     showLoader: true,
     shouldAlternateHeadline: false,
     approveStepState,
-    bridgeStepState,
+    bridgeStepState
   };
 };

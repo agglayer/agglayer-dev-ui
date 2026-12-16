@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
 import {
   GENERIC_GAS_TOKEN_LABEL,
   getGasToken,
+  getBridgeGasFailureMessage,
   getGasBalanceMessage,
   getInsufficientClaimGasMessage,
   getNativeBridgeAdvisory,
@@ -181,5 +182,34 @@ describe('getNativeBridgeAdvisory', () => {
       linkLead: `To get ${GENERIC_GAS_TOKEN_LABEL}, use its`
     });
     expect(`${advisory.body} ${advisory.linkLead}`).not.toMatch(/native ETH|is ETH/);
+  });
+});
+
+describe('getBridgeGasFailureMessage', () => {
+  const tajir = makeChain({
+    name: 'tajir-testnet',
+    wethToken: WETH_ADDRESS,
+    gasToken: { symbol: 'tTJR', decimals: 18 }
+  });
+
+  it("is the form's own sentence when the balance is known", () => {
+    expect(getBridgeGasFailureMessage(tajir, BigInt(0))).toBe(
+      getGasBalanceMessage(tajir, BigInt(0))
+    );
+    expect(getBridgeGasFailureMessage(tajir, BigInt(0))).toBe(
+      'You have 0 tTJR on tajir-testnet to pay for gas'
+    );
+  });
+
+  it('only names the gas token when the balance could not be read', () => {
+    expect(getBridgeGasFailureMessage(tajir, undefined)).toBe(
+      "You don't have enough tTJR on tajir-testnet to pay for gas"
+    );
+    expect(
+      getBridgeGasFailureMessage(
+        makeChain({ name: 'tajir-testnet', wethToken: WETH_ADDRESS }),
+        undefined
+      )
+    ).toBe(`You don't have enough of ${GENERIC_GAS_TOKEN_LABEL} on tajir-testnet to pay for gas`);
   });
 });

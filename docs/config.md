@@ -417,6 +417,11 @@ gas.
     warning shows and the button stays enabled. That figure is an
     approximation (fixed gas units per route at the current gas price), not
     an estimate of the transaction, so it never blocks and no cost is quoted.
+- **Failed bridge** (`app/hooks/useBridgeExecution.ts`): when a bridge fails
+  anyway, the failure modal says *"Not enough gas"* with the same sentence,
+  instead of its generic copy, if the error is an insufficient-funds one or
+  the native balance re-read after the failure is `0`. Any other failure, and
+  a rejection in the wallet, keep their existing copy.
 - **Manual claim** (`app/hooks/useClaimExecution.ts`): the claim stops before
   anything is sent to the wallet when the native balance is `0`, or below the
   claim's real gas estimate × the current gas price, with a message such as
