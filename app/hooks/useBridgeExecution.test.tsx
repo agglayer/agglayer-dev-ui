@@ -20,6 +20,15 @@ vi.mock('@/app/context/aggLayerSdk', () => ({
 vi.mock('@/app/context/appMode', () => ({
   useAppMode: vi.fn()
 }));
+// The pending-bridge placeholder has its own suite, against the real
+// provider: useBridgeExecution.pendingBridge.test.tsx.
+vi.mock('@/app/context/pendingBridges', () => ({
+  usePendingBridges: () => ({
+    pendingBridges: [],
+    addPendingBridge: vi.fn(),
+    removePendingBridge: vi.fn()
+  })
+}));
 vi.mock('@/app/context/walletContext', () => ({
   useWallet: vi.fn()
 }));

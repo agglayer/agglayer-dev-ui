@@ -6,6 +6,7 @@ import type { Hex } from 'viem';
 
 import { useAggNative } from '@/app/context/aggLayerSdk';
 import { useAppMode } from '@/app/context/appMode';
+import { usePendingBridges } from '@/app/context/pendingBridges';
 import { useWallet } from '@/app/context/walletContext';
 import { useSenderAccount } from '@/app/hooks/useSenderAccount';
 import { ZERO_ADDRESS } from '@/app/types/bridge';
@@ -55,6 +56,7 @@ export const useBridgeExecution = (params: { fromChainId: number }) => {
   const senderAccount = useSenderAccount();
   const publicClient = usePublicClient({ chainId: fromChainId });
   const { sendTransactionAsync } = useSendTransaction();
+  const { addPendingBridge, removePendingBridge } = usePendingBridges();
 
   const [state, setState] = useState<BridgeExecutionState>({
     isExecuting: false,
@@ -189,6 +191,49 @@ export const useBridgeExecution = (params: { fromChainId: number }) => {
         });
         setState((prev) => ({ ...prev, bridgeTxHash: localBridgeHash }));
 
+        // Add a local placeholder row to /transactions the instant the wallet
+        // returns the tx hash, so the bridge shows up there before aggkit's
+        // activity endpoint indexes it -- and before its receipt: the user
+        // may open Transactions, or close this flow's modal, while the tx is
+        // still being mined. Done here rather than from BridgeCard so it
+        // doesn't depend on that component staying mounted;
+        // PendingBridgesProvider lives at the app root and persists it.
+        // useTransactions.ts drops the placeholder as soon as the real
+        // activity feed reports the same transactionHash.
+        if (fromChain) {
+          const nowSeconds = Math.floor(Date.now() / 1000);
+          addPendingBridge({
+            hubUID: `pending-${localBridgeHash}`,
+            txSender: walletAddress,
+            fromAddress: walletAddress,
+            receiverAddress: recipient,
+            sourceNetwork: fromChain.networkId,
+            destinationNetwork: destNetworkId,
+            amount: args.amountWei.toString(),
+            status: 'PENDING',
+            lastUpdatedAt: nowSeconds,
+            bridgeHash: `pending-${localBridgeHash}`,
+            metadata: '0x',
+            leafType: 'asset',
+            depositCount: 0,
+            transactionIndex: 0,
+            transactionHash: localBridgeHash,
+            blockNumber: 0,
+            // Best-effort: the token's true origin network (what the real
+            // activity row will report as originTokenNetwork) can differ from
+            // fromChain when bridging an already-wrapped token onward -- the
+            // app has no origin tracking for a selected Token beyond
+            // "configured on fromChain", so this approximates it as fromChain
+            // itself. Wrong only in that multi-hop case, and only until the
+            // real row replaces this placeholder.
+            originTokenAddress: args.isNative ? ZERO_ADDRESS : args.token.address,
+            originTokenNetwork: fromChain.networkId,
+            timestamp: nowSeconds,
+            leafIndex: 0,
+            isPlaceholder: true
+          });
+        }
+
         const receipt = await publicClient.waitForTransactionReceipt({ hash: localBridgeHash });
 
         if (receipt.status === 'reverted') {
@@ -205,6 +250,9 @@ export const useBridgeExecution = (params: { fromChainId: number }) => {
           // gas to return -- so `gasUsed` vs the limit does not identify it
           // and only a `callTracer` trace of `txHash` will. The hash is
           // logged precisely so that trace is possible after the fact.
+          // The bridge never happened: the placeholder added above would
+          // otherwise sit in /transactions as "pending" until it expires.
+          removePendingBridge(localBridgeHash);
           console.error('[bridge-execution] bridge transaction reverted', {
             txHash: localBridgeHash,
             blockNumber: receipt.blockNumber,
@@ -283,6 +331,9 @@ export const useBridgeExecution = (params: { fromChainId: number }) => {
       }
     },
     [
+      addPendingBridge,
+      removePendingBridge,
+      fromChain,
       address,
       bridgeAddress,
       chains,
