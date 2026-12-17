@@ -40,6 +40,15 @@ const formatGasBalance = (chain: GasTokenChain, balance: bigint): string => {
   return symbol ? `${amount} ${symbol}` : `${amount} of ${GENERIC_GAS_TOKEN_LABEL}`;
 };
 
+// The bridge form's always-visible gas balance line on a custom gas token
+// chain: "Gas balance: 5 tTJR", or "Native gas token balance: 5" when the gas
+// token can't be named.
+export const getGasBalanceLabel = (chain: GasTokenChain, balance: bigint): string => {
+  const { symbol, decimals } = getGasToken(chain);
+  const amount = formatTokenAmount(formatUnits(balance, decimals));
+  return symbol ? `Gas balance: ${amount} ${symbol}` : `Native gas token balance: ${amount}`;
+};
+
 // Hand-authored, user-facing: the bridge form's "not enough gas" warning.
 // States what the wallet holds rather than what the transaction would cost:
 // the form has no real estimate to quote, only a fixed-gas approximation.

@@ -126,6 +126,9 @@ const BridgeCardContent = () => {
           selectedToken={form.selectedToken}
           onOpenTokenSelector={() => setTokenModalOpen(true)}
           maxNativeAmount={balance.maxNativeAmount}
+          fromChain={derived.fromChain}
+          nativeGasBalance={balance.nativeGas}
+          nativeGasBalanceLoading={status.isLoadingGasBalance}
         />
 
         <div className="flex justify-center">

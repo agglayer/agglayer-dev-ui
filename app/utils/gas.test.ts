@@ -6,6 +6,7 @@ import {
   GENERIC_GAS_TOKEN_LABEL,
   getGasToken,
   getBridgeGasFailureMessage,
+  getGasBalanceLabel,
   getGasBalanceMessage,
   getInsufficientClaimGasMessage,
   getNativeBridgeAdvisory,
@@ -211,5 +212,24 @@ describe('getBridgeGasFailureMessage', () => {
         undefined
       )
     ).toBe(`You don't have enough of ${GENERIC_GAS_TOKEN_LABEL} on tajir-testnet to pay for gas`);
+  });
+});
+
+describe('getGasBalanceLabel', () => {
+  it('names the gas token and formats the balance with its decimals', () => {
+    const chain = makeChain({
+      wethToken: WETH_ADDRESS,
+      gasToken: { symbol: 'tTJR', decimals: 18 }
+    });
+    expect(getGasBalanceLabel(chain, BigInt(5) * BigInt(10) ** BigInt(18))).toBe(
+      'Gas balance: 5 tTJR'
+    );
+    expect(getGasBalanceLabel(chain, BigInt(0))).toBe('Gas balance: 0 tTJR');
+  });
+
+  it('uses a generic label on a custom gas token chain without gasToken', () => {
+    expect(
+      getGasBalanceLabel(makeChain({ wethToken: WETH_ADDRESS }), BigInt(10) ** BigInt(18))
+    ).toBe('Native gas token balance: 1');
   });
 });
