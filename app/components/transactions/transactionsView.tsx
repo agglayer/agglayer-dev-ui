@@ -379,6 +379,8 @@ export const TransactionsView = () => {
         explorerUrl={destChain?.explorer}
         errorMessage={claimExecution.state.error?.message}
         errorStep={claimExecution.state.error?.step}
+        errorCode={claimExecution.state.error?.code}
+        nativeBridgeUrl={destChain?.nativeBridgeURL}
       />
     </Card>
   );

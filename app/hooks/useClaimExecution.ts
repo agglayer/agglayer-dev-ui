@@ -2,6 +2,7 @@
 
 import type { AppChain } from '@/app/types/appMode';
 import type {
+  ClaimExecutionError,
   ClaimExecutionResult,
   ClaimExecutionState,
   ClaimFailedStep,
@@ -14,6 +15,7 @@ import { useWallet } from '@/app/context/walletContext';
 import { useSenderAccount } from '@/app/hooks/useSenderAccount';
 import { toClaimProof } from '@/app/services/claimProof';
 import { isValidEthereumAddress } from '@/app/utils/address';
+import { getInsufficientClaimGasMessage, isGasInsufficient } from '@/app/utils/gas';
 import {
   buildClaimAssetParams,
   CLAIM_GAS_BUFFER,
@@ -62,7 +64,8 @@ export const useClaimExecution = (params: UseClaimExecutionParams) => {
       // overridden) bridge contract, not the mode-level default -- see
       // app/config.ts's buildModeConfig for how each chain's bridgeAddress is
       // resolved.
-      const bridgeAddress = chains.find((chain) => chain.id === destinationChainId)?.bridgeAddress;
+      const destinationChain = chains.find((chain) => chain.id === destinationChainId);
+      const bridgeAddress = destinationChain?.bridgeAddress;
 
       if (!bridgeAddress) {
         setState({
@@ -159,9 +162,82 @@ export const useClaimExecution = (params: UseClaimExecutionParams) => {
 
         const proof = toClaimProof(claimInputs.proof);
 
+        // The claim is sent, and its gas paid, by the connected wallet on the
+        // destination chain: check it can pay BEFORE building the
+        // transaction, since a node may already reject the SDK's estimateGas
+        // for a wallet with no funds and that would surface as an opaque
+        // error. This reads the REAL native balance -- on a custom gas token
+        // chain (currency.wethToken set) the balance the app displays is WETH,
+        // which doesn't pay for gas. A failed read leaves the balance
+        // undefined ("unknown") and never blocks the claim.
+        failedStep = 'checking-gas-balance';
+        const reportInsufficientGas = (balance: bigint) => {
+          const error: ClaimExecutionError = {
+            message: destinationChain
+              ? getInsufficientClaimGasMessage(destinationChain, balance)
+              : "Not enough of the native gas token on the destination chain to pay for this claim's gas",
+            step: 'checking-gas-balance',
+            code: 'INSUFFICIENT_GAS'
+          };
+          setState({
+            isExecuting: false,
+            currentStep: 'error',
+            transactionId: transaction.hubUID,
+            destinationChainId,
+            error
+          });
+          onComplete?.({
+            status: 'error',
+            transactionId: transaction.hubUID,
+            destinationChainId,
+            error
+          });
+        };
+        const readNativeBalance = async (): Promise<bigint | undefined> => {
+          try {
+            return BigInt(await native.getNativeBalance(walletAddress, destinationChainId));
+          } catch {
+            return undefined;
+          }
+        };
+        const nativeBalance = await readNativeBalance();
+        if (nativeBalance !== undefined && isGasInsufficient({ nativeBalance })) {
+          reportInsufficientGas(nativeBalance);
+          return;
+        }
+
         failedStep = 'building-claim-transaction';
         const claimParams = buildClaimAssetParams({ transaction, proof });
         const claimTx = await bridge.buildClaimAsset(claimParams, walletAddress);
+
+        // Second pass, now that the SDK has estimated the claim's gas: the
+        // balance has to cover the gas limit this send will actually carry
+        // (estimate + CLAIM_GAS_BUFFER) at the current gas price. Skipped --
+        // leaving only the zero-balance rule above -- whenever the estimate or
+        // the gas price is unavailable: a failed estimate must not block the
+        // claim.
+        failedStep = 'checking-gas-balance';
+        const estimateClaimGasCost = async (): Promise<bigint | undefined> => {
+          try {
+            if (!claimTx.gas) return undefined;
+            const gasPrice = await getPublicClient(config, {
+              chainId: destinationChainId
+            })?.getGasPrice();
+            if (!gasPrice) return undefined;
+            return (BigInt(claimTx.gas) + CLAIM_GAS_BUFFER) * gasPrice;
+          } catch {
+            return undefined;
+          }
+        };
+        const gasCost = nativeBalance === undefined ? undefined : await estimateClaimGasCost();
+        if (
+          nativeBalance !== undefined &&
+          gasCost !== undefined &&
+          isGasInsufficient({ nativeBalance, gasCost })
+        ) {
+          reportInsufficientGas(nativeBalance);
+          return;
+        }
 
         failedStep = 'sending-transaction';
         localClaimHash = await sendTransactionAsync({

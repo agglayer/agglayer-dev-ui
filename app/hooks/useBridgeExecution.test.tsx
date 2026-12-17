@@ -1,6 +1,7 @@
 import type { Token } from '@/app/types/token';
 
 import { act, renderHook, waitFor } from '@testing-library/react';
+import { InsufficientFundsError, TransactionExecutionError } from 'viem';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 // This suite's whole job is the `token` param useBridgeExecution passes to
@@ -18,6 +19,15 @@ vi.mock('@/app/context/aggLayerSdk', () => ({
 }));
 vi.mock('@/app/context/appMode', () => ({
   useAppMode: vi.fn()
+}));
+// The pending-bridge placeholder has its own suite, against the real
+// provider: useBridgeExecution.pendingBridge.test.tsx.
+vi.mock('@/app/context/pendingBridges', () => ({
+  usePendingBridges: () => ({
+    pendingBridges: [],
+    addPendingBridge: vi.fn(),
+    removePendingBridge: vi.fn()
+  })
 }));
 vi.mock('@/app/context/walletContext', () => ({
   useWallet: vi.fn()
@@ -110,7 +120,12 @@ const erc20Token: Token = {
   name: 'USD Coin'
 };
 
-const setUpMocks = (wethToken?: string) => {
+const setUpMocks = (
+  wethToken?: string,
+  // The wallet's real native balance on the source chain, re-read by the
+  // hook after a failure. Defaults to a balance that pays for gas.
+  getNativeBalance: ReturnType<typeof vi.fn> = vi.fn().mockResolvedValue('1000000000000000000')
+) => {
   vi.mocked(useAppMode).mockReturnValue({
     chains: makeChain({ wethToken })
   } as unknown as ReturnType<typeof useAppMode>);
@@ -139,11 +154,13 @@ const setUpMocks = (wethToken?: string) => {
     .fn()
     .mockResolvedValue({ to: BRIDGE_ADDRESS, data: '0xabcdef', value: undefined });
   const erc20 = vi.fn().mockReturnValue({ getBalance, bridgeTo, buildApprove: vi.fn() });
-  vi.mocked(useAggNative).mockReturnValue({ bridge, erc20 } as unknown as ReturnType<
-    typeof useAggNative
-  >);
+  vi.mocked(useAggNative).mockReturnValue({
+    bridge,
+    erc20,
+    getNativeBalance
+  } as unknown as ReturnType<typeof useAggNative>);
 
-  return { bridge, buildBridgeAsset, erc20, sendTransactionAsync };
+  return { bridge, buildBridgeAsset, erc20, sendTransactionAsync, getNativeBalance };
 };
 
 describe('useBridgeExecution — native bridge token param', () => {
@@ -286,7 +303,147 @@ describe('useBridgeExecution — bridge send gas buffer and revert diagnostics',
       '[bridge-execution] bridge transaction reverted',
       expect.objectContaining({ txHash: '0xdeadbeef' })
     );
-    expect(result.current.state.error?.message).toBe('Bridge transaction reverted');
+    expect(result.current.state.error).toEqual({
+      message: 'Bridge transaction reverted',
+      txHash: '0xdeadbeef',
+      code: 'REVERTED',
+      step: 'bridging'
+    });
     consoleError.mockRestore();
+  });
+});
+
+describe('useBridgeExecution — classifying a failure', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  const failBridge = async (params: {
+    error: unknown;
+    getNativeBalance?: ReturnType<typeof vi.fn>;
+    // Fail in the SDK's build step (its own eth_estimateGas) instead of at
+    // the wallet send.
+    failAtBuild?: boolean;
+  }) => {
+    const mocks = setUpMocks(WETH_ADDRESS, params.getNativeBalance);
+    if (params.failAtBuild) mocks.buildBridgeAsset.mockRejectedValue(params.error);
+    else mocks.sendTransactionAsync.mockRejectedValue(params.error);
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { result } = renderHook(() => useBridgeExecution({ fromChainId: FROM_CHAIN_ID }));
+
+    await act(async () => {
+      await result.current.execute({
+        toChainId: TO_CHAIN_ID,
+        token: nativeToken,
+        amountWei: BigInt(1000),
+        needsApproval: false,
+        isNative: true
+      });
+    });
+    await waitFor(() => expect(result.current.state.currentStep).toBe('error'));
+    consoleError.mockRestore();
+    return { error: result.current.state.error, ...mocks };
+  };
+
+  it("classifies viem's InsufficientFundsError and records the re-read balance", async () => {
+    const thrown = new TransactionExecutionError(new InsufficientFundsError(), {
+      account: null,
+      chain: undefined
+    } as unknown as ConstructorParameters<typeof TransactionExecutionError>[1]);
+    const getNativeBalance = vi.fn().mockResolvedValue('100000000000000');
+
+    const { error } = await failBridge({ error: thrown, getNativeBalance });
+
+    expect(error?.code).toBe('INSUFFICIENT_GAS');
+    expect(error?.step).toBe('bridging');
+    expect(error?.nativeGasBalance).toBe(BigInt('100000000000000'));
+    // The raw text for "Technical details": viem's shortMessage + details,
+    // without the request dump of its full message.
+    expect(error?.details).toContain('exceeds the balance of the account');
+    expect(error?.details).not.toContain('Request Arguments');
+    // The wallet's REAL native balance on the source chain, not WETH.
+    expect(getNativeBalance).toHaveBeenCalledWith(USER_ADDRESS, FROM_CHAIN_ID);
+  });
+
+  it("classifies a node's known wording, also when the SDK's own estimate fails", async () => {
+    const { error, sendTransactionAsync } = await failBridge({
+      error: new Error('gas required exceeds allowance (0)'),
+      failAtBuild: true
+    });
+
+    expect(error?.code).toBe('INSUFFICIENT_GAS');
+    expect(sendTransactionAsync).not.toHaveBeenCalled();
+  });
+
+  it('classifies an opaque failure when the re-read native balance is 0', async () => {
+    const { error } = await failBridge({
+      error: new Error('Internal JSON-RPC error.'),
+      getNativeBalance: vi.fn().mockResolvedValue('0')
+    });
+
+    expect(error?.code).toBe('INSUFFICIENT_GAS');
+    expect(error?.nativeGasBalance).toBe(BigInt(0));
+    expect(error?.message).toBe('Internal JSON-RPC error.');
+    expect(error?.details).toBe('Internal JSON-RPC error.');
+  });
+
+  it('leaves an opaque failure unclassified when the wallet does hold gas', async () => {
+    const { error } = await failBridge({ error: new Error('Internal JSON-RPC error.') });
+
+    expect(error?.code).toBeUndefined();
+    expect(error?.message).toBe('Internal JSON-RPC error.');
+    expect(error?.details).toBe('Internal JSON-RPC error.');
+    expect(error?.step).toBe('bridging');
+  });
+
+  it('classifies a reverted simulation as REVERTED, never as insufficient funds', async () => {
+    // A missing approve surfaces like this; "allowance" here is the ERC-20
+    // one, unrelated to geth's "gas required exceeds allowance" gas cap.
+    const { error } = await failBridge({
+      error: new Error('execution reverted: ERC20: insufficient allowance'),
+      failAtBuild: true
+    });
+
+    expect(error?.code).toBe('REVERTED');
+    expect(error?.details).toBe('execution reverted: ERC20: insufficient allowance');
+  });
+
+  it('changes nothing when the balance re-read fails', async () => {
+    const opaque = await failBridge({
+      error: new Error('Internal JSON-RPC error.'),
+      getNativeBalance: vi.fn().mockRejectedValue(new Error('HTTP error 403'))
+    });
+    expect(opaque.error).toEqual({
+      message: 'Internal JSON-RPC error.',
+      txHash: undefined,
+      step: 'bridging',
+      details: 'Internal JSON-RPC error.'
+    });
+
+    // ...and an error that is recognisable on its own is still classified.
+    const recognised = await failBridge({
+      error: new Error('insufficient funds for gas * price + value'),
+      getNativeBalance: vi.fn().mockRejectedValue(new Error('HTTP error 403'))
+    });
+    expect(recognised.error?.code).toBe('INSUFFICIENT_GAS');
+    expect(recognised.error?.nativeGasBalance).toBeUndefined();
+  });
+
+  it('classifies a user rejection as such, without re-reading the balance, even with no gas', async () => {
+    const getNativeBalance = vi.fn().mockResolvedValue('0');
+
+    const { error } = await failBridge({
+      error: new Error('User rejected the request.'),
+      getNativeBalance
+    });
+
+    expect(error).toEqual({
+      message: 'User rejected the request.',
+      txHash: undefined,
+      step: 'bridging',
+      details: 'User rejected the request.',
+      code: 'USER_REJECTED'
+    });
+    expect(getNativeBalance).not.toHaveBeenCalled();
   });
 });

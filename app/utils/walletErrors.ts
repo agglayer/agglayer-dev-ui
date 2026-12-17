@@ -1,4 +1,10 @@
-import { BaseError, UserRejectedRequestError } from 'viem';
+import {
+  BaseError,
+  ContractFunctionRevertedError,
+  ExecutionRevertedError,
+  InsufficientFundsError,
+  UserRejectedRequestError
+} from 'viem';
 
 // EIP-1193's "User Rejected Request" error code. Every injected wallet that
 // implements the spec returns this when the user dismisses a prompt, and it
@@ -65,4 +71,92 @@ export const isUserRejectionError = (error: unknown): boolean => {
   }
   if (someCause(error, hasUserRejectedCode)) return true;
   return isUserRejectionMessage(error instanceof Error ? error.message : String(error));
+};
+
+// What nodes say when the sender can't pay for a transaction. Matched as a
+// fallback for errors viem did not map to InsufficientFundsError -- e.g. the
+// SDK's own eth_estimateGas failing with "gas required exceeds allowance
+// (0)", which is how a wallet with no native balance fails on some chains.
+const INSUFFICIENT_FUNDS_MESSAGE_FRAGMENTS = [
+  'insufficient funds',
+  'gas required exceeds allowance',
+  'exceeds balance'
+];
+
+// A revert is never "insufficient funds", whatever its reason string says:
+// an ERC-20 reports a transfer above the holder's TOKEN balance as
+// "ERC20: transfer amount exceeds balance", and a missing approve as
+// "ERC20: insufficient allowance" -- both about the bridged token, not gas.
+// (Not to be confused with geth's "gas required exceeds allowance (0)",
+// which is NOT a revert and has nothing to do with ERC-20 allowances: the
+// "allowance" there is the gas the sender's balance can buy,
+// balance / gasPrice.)
+const REVERT_MESSAGE_FRAGMENT = 'revert';
+const TOKEN_REVERT_FRAGMENTS = ['erc20', 'transfer amount exceeds balance'];
+
+const errorTexts = (candidate: unknown): string[] => {
+  if (typeof candidate !== 'object' || candidate === null) return [];
+  const { message, details } = candidate as { message?: unknown; details?: unknown };
+  return [message, details]
+    .filter((text): text is string => typeof text === 'string')
+    .map((text) => text.toLowerCase());
+};
+
+const hasRevertMessage = (candidate: unknown): boolean =>
+  errorTexts(candidate).some((text) => text.includes(REVERT_MESSAGE_FRAGMENT));
+
+const hasInsufficientFundsMessage = (candidate: unknown): boolean =>
+  errorTexts(candidate).some((text) => {
+    if (text.includes(REVERT_MESSAGE_FRAGMENT)) return false;
+    if (TOKEN_REVERT_FRAGMENTS.some((fragment) => text.includes(fragment))) return false;
+    return INSUFFICIENT_FUNDS_MESSAGE_FRAGMENTS.some((fragment) => text.includes(fragment));
+  });
+
+// Did a transaction fail because the sender can't pay for it (gas, or
+// gas + value)? Typed-first like isUserRejectionError: viem's own
+// InsufficientFundsError anywhere in the chain (it is a `cause`, never the
+// top-level error), then the known node texts on any error in the `cause`
+// chain. Approximate by nature -- a wallet with an opaque or localized
+// message is invisible to it, which is why useBridgeExecution also re-reads
+// the balance.
+export const isInsufficientFundsError = (error: unknown): boolean => {
+  if (error instanceof BaseError && error.walk((e) => e instanceof InsufficientFundsError)) {
+    return true;
+  }
+  return someCause(error, hasInsufficientFundsMessage);
+};
+
+// Did the transaction, or the simulation run to estimate its gas, revert?
+// viem's own revert classes first, then the word "revert" in any message of
+// the `cause` chain (nodes say "execution reverted[: reason]").
+export const isRevertError = (error: unknown): boolean => {
+  if (
+    error instanceof BaseError &&
+    error.walk(
+      (e) => e instanceof ContractFunctionRevertedError || e instanceof ExecutionRevertedError
+    )
+  ) {
+    return true;
+  }
+  return someCause(error, hasRevertMessage);
+};
+
+// The raw text a wallet or node returned, for a "Technical details" section:
+// viem's shortMessage plus its details (the node's own wording) when the
+// error is a viem one -- its full `message` also carries request arguments
+// and a docs link, which are noise there -- otherwise the error's message.
+export const getRawErrorText = (error: unknown): string => {
+  if (error instanceof BaseError) {
+    const { shortMessage, details } = error;
+    if (shortMessage && details && !shortMessage.includes(details)) {
+      return `${shortMessage}\n${details}`;
+    }
+    return shortMessage || details || error.message;
+  }
+  if (error instanceof Error) return error.message;
+  if (typeof error === 'object' && error !== null) {
+    const { message } = error as { message?: unknown };
+    if (typeof message === 'string') return message;
+  }
+  return String(error);
 };

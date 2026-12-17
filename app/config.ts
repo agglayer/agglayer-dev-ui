@@ -254,6 +254,7 @@ export const buildAppConfig = (configJson: JsonConfig): ResolvedAppConfig => {
         nativeCurrencyAddress: chainConfigJson.currency.address,
         nativeCurrencyWethToken: chainConfigJson.currency.wethToken,
         nativeBridgeURL: chainConfigJson.nativeBridgeURL,
+        gasToken: chainConfigJson.gasToken,
         autoclaim: chainConfigJson.autoclaim
       })
     ])

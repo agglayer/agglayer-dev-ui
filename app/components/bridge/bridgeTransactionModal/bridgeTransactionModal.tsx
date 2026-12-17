@@ -1,5 +1,6 @@
 'use client';
 
+import type { AppChain } from '@/app/types/appMode';
 import type { BridgeExecutionState } from '@/app/types/bridge';
 import type { Token } from '@/app/types/token';
 
@@ -27,6 +28,9 @@ interface BridgeTransactionModalProps {
   amount: string;
   needsApproval: boolean;
   explorerUrl?: string;
+  // The source chain, used to explain a failure caused by gas -- see
+  // bridgeTransactionModalContent.tsx.
+  fromChain?: AppChain;
 }
 
 export const BridgeTransactionModal = ({
@@ -40,13 +44,15 @@ export const BridgeTransactionModal = ({
   toChainIcon,
   amount,
   needsApproval,
-  explorerUrl
+  explorerUrl,
+  fromChain
 }: BridgeTransactionModalProps) => {
   const content = resolveBridgeTransactionModalContent(state, {
     tokenSymbol: token.symbol,
     amount,
     fromChainName,
-    toChainName
+    toChainName,
+    fromChain
   });
 
   const isExecuting = state.isExecuting;
@@ -125,6 +131,45 @@ export const BridgeTransactionModal = ({
       )}
       {content.mode === 'error' && (
         <div className="space-y-3 text-center">
+          {content.nativeBridgeUrl && (
+            <p className="text-sm text-grey" data-test-id="bridge-error-native-bridge">
+              Get more through its{' '}
+              <a
+                href={content.nativeBridgeUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="font-semibold text-blue hover:underline"
+              >
+                native bridge
+              </a>
+              .
+            </p>
+          )}
+          {content.technicalDetails && (
+            <details className="w-full text-left text-sm" data-test-id="bridge-error-details">
+              <summary className="cursor-pointer text-grey hover:text-foreground">
+                Technical details
+              </summary>
+              <div className="mt-2 space-y-1 rounded-lg bg-surface-muted p-3 text-xs text-grey">
+                {content.technicalDetails.step && (
+                  <p>
+                    <span className="font-semibold">Step:</span> {content.technicalDetails.step}
+                  </p>
+                )}
+                {content.technicalDetails.text && (
+                  <p className="break-words whitespace-pre-wrap">
+                    <span className="font-semibold">Error:</span> {content.technicalDetails.text}
+                  </p>
+                )}
+                {content.technicalDetails.txHash && (
+                  <p className="break-all">
+                    <span className="font-semibold">Transaction:</span>{' '}
+                    {content.technicalDetails.txHash}
+                  </p>
+                )}
+              </div>
+            </details>
+          )}
           {state.error?.txHash && explorerUrl && (
             <a
               href={`${explorerUrl}/tx/${state.error.txHash}`}

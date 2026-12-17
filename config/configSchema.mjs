@@ -113,6 +113,15 @@ export const autoclaimConfigSchema = z
   })
   .strict();
 
+// This chain's REAL native gas token -- see jsonChainConfigSchema's `gasToken`
+// comment below for when it's needed.
+export const JsonGasTokenConfigSchema = z
+  .object({
+    symbol: nonEmptyString,
+    decimals: z.number().int().min(0)
+  })
+  .strict();
+
 export const jsonChainConfigSchema = z
   .object({
     id: z.number().int().positive(),
@@ -153,8 +162,23 @@ export const jsonChainConfigSchema = z
     // form shows an advisory explaining this and pointing at this URL -- see
     // app/hooks/useBridge.ts's nativeBridgeUrl derivation. Purely
     // informational: never blocks or otherwise changes the AggLayer bridge
-    // flow itself.
+    // flow itself. Also linked from the "insufficient gas" warning (bridge
+    // form and manual claim) when THIS chain is the one sending the
+    // transaction, as the place to get its native gas token -- see
+    // app/utils/gas.ts.
     nativeBridgeURL: urlString.optional(),
+    // Optional description of this chain's REAL native gas token -- the one
+    // the wallet pays transaction fees in. Only needed on a custom gas token
+    // chain (a currency.wethToken chain -- see above), where `currency`
+    // describes the bridge's WETH rather than the gas token, so nothing else
+    // in this config names it. Used for the "insufficient gas" warning of the
+    // bridge form and the manual claim (app/utils/gas.ts) and for the fee
+    // estimate shown in the bridge form. Omit on a standard chain: the app
+    // falls back to `currency` when currency.wethToken is unset, and to a
+    // generic "the native gas token" wording when it is set. Never changes
+    // which balance is checked -- that is always the wallet's native balance
+    // on the chain sending the transaction.
+    gasToken: JsonGasTokenConfigSchema.optional(),
     // Per-chain override of the global `autoclaim` block, same shape. Each
     // route is overridden independently and each omitted route (or omitted
     // waitForAutoclaimMs) inherits the global value. Which chain a route's

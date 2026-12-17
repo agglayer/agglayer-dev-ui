@@ -8,12 +8,14 @@ import { useTokens } from '@/app/context/token';
 import { useWallet } from '@/app/context/walletContext';
 import { useCheckAllowance } from '@/app/hooks/useCheckAllowance';
 import { useGasEstimate } from '@/app/hooks/useGasEstimate';
+import { useNativeGasBalance } from '@/app/hooks/useNativeGasBalance';
 import { useTokenBalance } from '@/app/hooks/useTokenBalance';
 import { ZERO_ADDRESS } from '@/app/types/bridge';
 import { isValidEthereumAddress } from '@/app/utils/address';
 import { isPositive, toWei } from '@/app/utils/bigNumber';
 import { getChainById } from '@/app/utils/chains';
 import { normalize } from '@/app/utils/format';
+import { getGasToken, isGasInsufficient } from '@/app/utils/gas';
 import { useCallback, useMemo, useState } from 'react';
 import { formatUnits } from 'viem';
 
@@ -166,16 +168,31 @@ export const useBridge = () => {
 
   const feeNeedsApproval = isNative ? false : (needsApproval ?? true);
 
+  // The token gas is actually paid in on the source chain -- NOT
+  // fromChain.nativeCurrency on a custom gas token chain, see app/utils/gas.ts.
+  const gasToken = useMemo(() => (fromChain ? getGasToken(fromChain) : undefined), [fromChain]);
+
   const {
     maxAmount,
+    feeWei,
     feeFormatted,
     isLoading: isGasLoading
   } = useGasEstimate({
     chainId: fromChainId,
     networkId: fromChain?.networkId ?? 0,
-    decimals: fromChain?.nativeCurrency.decimals ?? 18,
+    decimals: gasToken?.decimals ?? 18,
     needsApproval: feeNeedsApproval,
     enabled: true
+  });
+
+  // The wallet's REAL native balance on the source chain, read independently
+  // of the selected token's displayed balance: on a custom gas token chain
+  // the "native" token's balance above is WETH (see useTokenBalance), so it
+  // can be positive while the wallet holds nothing to pay gas with.
+  const { balance: nativeGasBalance, isLoading: isLoadingGasBalance } = useNativeGasBalance({
+    chainId: fromChainId,
+    userAddress: walletAddress,
+    enabled: Boolean(walletAddress)
   });
 
   const maxNativeAmount = useMemo(() => {
@@ -185,6 +202,26 @@ export const useBridge = () => {
     return formatUnits(max, selectedToken?.decimals ?? 18);
   }, [isNative, rawBalance, maxAmount, selectedToken]);
 
+  // Two levels, both about the wallet's real native balance on the source
+  // chain and both false while that balance is unknown (loading, or its read
+  // failed -- that never blocks and warns about nothing):
+  // - hasNoGas: the balance is exactly 0. No transaction can be paid for, so
+  //   this BLOCKS the bridge (INSUFFICIENT_GAS below).
+  // - showGasWarning: the balance is 0 or below feeWei. feeWei is
+  //   useGasEstimate's figure (fixed gas units per route, plus the approval
+  //   when one is needed, at the live gas price) -- an approximation, not an
+  //   estimate of this transaction, so a positive balance below it only
+  //   WARNS and never blocks. It is 0 while the gas price is unknown, which
+  //   leaves just the zero-balance case.
+  // Neither depends on the amount, so the form can warn before one is
+  // entered. A native bridge on a standard chain that can't cover
+  // amount + gas is left to INSUFFICIENT_BALANCE / maxNativeAmount above.
+  const hasNoGas = nativeGasBalance === BigInt(0);
+  const showGasWarning = useMemo(
+    () => isGasInsufficient({ nativeBalance: nativeGasBalance, gasCost: feeWei }),
+    [nativeGasBalance, feeWei]
+  );
+
   const validationError = useMemo((): BridgeValidationError | null => {
     if (!walletAddress) return 'NOT_CONNECTED';
     if (!selectedToken) return 'NO_TOKEN_SELECTED';
@@ -193,8 +230,10 @@ export const useBridge = () => {
     if (destinationAddress && !isValidEthereumAddress(destinationAddress))
       return 'INVALID_DESTINATION';
     if (rawBalance && amountWei > BigInt(rawBalance)) return 'INSUFFICIENT_BALANCE';
+    if (hasNoGas) return 'INSUFFICIENT_GAS';
     return null;
   }, [
+    hasNoGas,
     walletAddress,
     selectedToken,
     amount,
@@ -221,7 +260,8 @@ export const useBridge = () => {
       isConnected,
       walletAddress,
       isNative,
-      nativeBridgeUrl
+      nativeBridgeUrl,
+      gasTokenSymbol: gasToken?.symbol
     },
     actions: {
       selectFromChain,
@@ -237,6 +277,8 @@ export const useBridge = () => {
       isValid: validationError === null,
       isLoadingBalance,
       isBalanceError,
+      isLoadingGasBalance,
+      showGasWarning,
       isLoadingAllowance: isNative ? false : isLoadingAllowance,
       needsApproval: isNative ? false : needsApproval
     },
@@ -245,6 +287,10 @@ export const useBridge = () => {
       error: isBalanceError ? balanceError : null,
       amountWei,
       maxNativeAmount,
+      // The wallet's real native balance on the source chain (wei), undefined
+      // while unknown. Not `raw` above, which is WETH on a custom gas token
+      // chain.
+      nativeGas: nativeGasBalance,
       refetchAllowance
     },
     gasEstimate: {

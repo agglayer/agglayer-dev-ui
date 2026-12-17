@@ -55,8 +55,8 @@ export interface Transaction {
   // useBridgeTracking now just reads this back instead of polling its own
   // per-row endpoint -- see that hook's doc comment.
   tracking?: AggkitTrackingData;
-  // True only for the local, optimistic row bridgeCard.tsx adds via
-  // addPendingBridge the instant a bridge tx confirms -- it carries none of
+  // True only for the local, optimistic row useBridgeExecution.ts adds via
+  // addPendingBridge the instant a bridge tx is submitted -- it carries none of
   // the real deposit data yet (depositCount/blockNumber/leafIndex are all
   // placeholder zeros). useTransactions.ts drops it as soon as the real
   // activity feed reports the same transactionHash. UI reads this to show a
@@ -83,15 +83,28 @@ export type ClaimFailedStep =
   | 'validating-configuration'
   | 'checking-claim-status'
   | 'fetching-claim-proof'
+  | 'checking-gas-balance'
   | 'building-claim-transaction'
   | 'sending-transaction'
   | 'confirming-transaction';
+
+// Machine-readable reason for a claim error whose `message` is hand-authored
+// and safe to show verbatim (unlike a thrown error's message) -- lets
+// claimResultModal.tsx render it instead of its generic copy.
+export type ClaimErrorCode = 'INSUFFICIENT_GAS';
+
+export type ClaimExecutionError = {
+  message: string;
+  txHash?: Hex;
+  step?: ClaimFailedStep;
+  code?: ClaimErrorCode;
+};
 
 export interface ClaimExecutionState {
   isExecuting: boolean;
   currentStep: ClaimStep;
   claimTxHash?: Hex;
-  error?: { message: string; txHash?: Hex; step?: ClaimFailedStep };
+  error?: ClaimExecutionError;
   transactionId?: string;
   destinationChainId?: number;
 }
@@ -101,5 +114,5 @@ export type ClaimExecutionResult = {
   transactionId: string;
   destinationChainId: number;
   claimTxHash?: Hex;
-  error?: { message: string; txHash?: Hex; step?: ClaimFailedStep };
+  error?: ClaimExecutionError;
 };

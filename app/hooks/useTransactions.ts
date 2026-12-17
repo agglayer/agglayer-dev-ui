@@ -145,8 +145,8 @@ export const useTransactions = (params: {
   const warnings = query.data?.warnings ?? [];
 
   // Once the real activity feed reports a transactionHash, drop the matching
-  // local placeholder (added by bridgeCard.tsx right after a bridge tx
-  // confirms) -- the real row always wins, and it carries data (tracking,
+  // local placeholder (added by useBridgeExecution.ts as soon as the bridge
+  // tx hash is known) -- the real row always wins, and it carries data (tracking,
   // deposit count, block info) the placeholder never had.
   useEffect(() => {
     if (!transactions || pendingBridges.length === 0) return;

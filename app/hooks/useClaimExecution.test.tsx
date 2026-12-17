@@ -17,6 +17,9 @@ vi.mock('@/app/context/walletContext', () => ({
 vi.mock('@/app/hooks/useSenderAccount', () => ({
   useSenderAccount: vi.fn()
 }));
+vi.mock('@wagmi/core', () => ({
+  getPublicClient: vi.fn()
+}));
 vi.mock('wagmi', () => ({
   useConfig: vi.fn(),
   useSendTransaction: vi.fn()
@@ -25,6 +28,7 @@ vi.mock('wagmi', () => ({
 import { useAggkitAggregator, useAggNative } from '@/app/context/aggLayerSdk';
 import { useWallet } from '@/app/context/walletContext';
 import { useSenderAccount } from '@/app/hooks/useSenderAccount';
+import { getPublicClient } from '@wagmi/core';
 import { useConfig, useSendTransaction } from 'wagmi';
 
 import { useClaimExecution } from './useClaimExecution';
@@ -107,8 +111,19 @@ const claimProof = {
 const setUpMocks = (params: {
   isClaimed: ReturnType<typeof vi.fn>;
   sendTransactionAsync: ReturnType<typeof vi.fn>;
+  // The wallet's real native balance on the destination chain. Defaults to a
+  // balance that comfortably pays for gas, so suites about other parts of the
+  // flow never trip the gas check.
+  getNativeBalance?: ReturnType<typeof vi.fn>;
+  // What the SDK's buildClaimAsset resolves to; `gas` is its own estimate.
+  claimTx?: Record<string, unknown>;
 }) => {
-  const { isClaimed, sendTransactionAsync } = params;
+  const {
+    isClaimed,
+    sendTransactionAsync,
+    getNativeBalance = vi.fn().mockResolvedValue('1000000000000000000'),
+    claimTx = { to: BRIDGE_ADDRESS, data: '0xabcdef', value: undefined }
+  } = params;
 
   vi.mocked(useWallet).mockReturnValue({ address: USER_ADDRESS } as unknown as ReturnType<
     typeof useWallet
@@ -121,11 +136,11 @@ const setUpMocks = (params: {
     typeof useSendTransaction
   >);
 
-  const buildClaimAsset = vi
-    .fn()
-    .mockResolvedValue({ to: BRIDGE_ADDRESS, data: '0xabcdef', value: undefined });
+  const buildClaimAsset = vi.fn().mockResolvedValue(claimTx);
   const bridge = vi.fn().mockReturnValue({ isClaimed, buildClaimAsset });
-  vi.mocked(useAggNative).mockReturnValue({ bridge } as unknown as ReturnType<typeof useAggNative>);
+  vi.mocked(useAggNative).mockReturnValue({ bridge, getNativeBalance } as unknown as ReturnType<
+    typeof useAggNative
+  >);
 
   const getClaimInputs = vi.fn().mockResolvedValue({ claimable: true, proof: claimProof });
   vi.mocked(useAggkitAggregator).mockReturnValue({ getClaimInputs } as unknown as ReturnType<
@@ -212,5 +227,168 @@ describe('useClaimExecution — AlreadyClaimed race recheck', () => {
     await waitFor(() => expect(result.current.state.currentStep).toBe('error'));
     expect(isClaimed).toHaveBeenCalledTimes(2);
     expect(result.current.state.error?.message).toBe('This deposit has already been claimed');
+  });
+});
+
+describe('useClaimExecution — gas check on the destination chain', () => {
+  // 10 gwei, so the claim's cost (0.0026) is well above LOW_BALANCE below.
+  const GAS_PRICE = BigInt(10_000_000_000);
+  const LOW_BALANCE = BigInt(10) ** BigInt(14);
+  const CLAIM_GAS = BigInt(200_000);
+  // What the send actually carries: the SDK's estimate + CLAIM_GAS_BUFFER.
+  const CLAIM_GAS_COST = (CLAIM_GAS + BigInt(60_000)) * GAS_PRICE;
+  const claimTxWithGas = {
+    to: BRIDGE_ADDRESS,
+    data: '0xabcdef',
+    value: undefined,
+    gas: CLAIM_GAS.toString()
+  };
+
+  const mockGasPrice = (getGasPrice: ReturnType<typeof vi.fn>) => {
+    vi.mocked(getPublicClient).mockReturnValue({
+      getGasPrice,
+      // Never resolves: these tests only care about what happens up to the
+      // send, not about the receipt.
+      waitForTransactionReceipt: vi.fn().mockReturnValue(new Promise(() => {}))
+    } as unknown as ReturnType<typeof getPublicClient>);
+  };
+
+  const customGasTokenChains: AppChain[] = [
+    {
+      ...chains[0]!,
+      name: 'tajir-testnet',
+      gasToken: { symbol: 'tTJR', decimals: 18 },
+      nativeCurrency: { ...chains[0]!.nativeCurrency, wethToken: mkAddress('3f') }
+    }
+  ];
+
+  const runClaim = async (claimChains: AppChain[] = chains) => {
+    const onComplete = vi.fn();
+    const { result } = renderHook(() => useClaimExecution({ chains: claimChains, onComplete }));
+    await act(async () => {
+      void result.current.execute({
+        transaction: makeTransaction(),
+        destinationChainId: DESTINATION_CHAIN_ID
+      });
+      await Promise.resolve();
+    });
+    return { result, onComplete };
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(getPublicClient).mockReset();
+  });
+
+  it('stops before building the claim when the native balance is 0, naming the gas token and chain', async () => {
+    const sendTransactionAsync = vi.fn();
+    const getNativeBalance = vi.fn().mockResolvedValue('0');
+    const { buildClaimAsset } = setUpMocks({
+      isClaimed: vi.fn().mockResolvedValue(false),
+      sendTransactionAsync,
+      getNativeBalance
+    });
+
+    const { result, onComplete } = await runClaim(customGasTokenChains);
+
+    await waitFor(() => expect(result.current.state.currentStep).toBe('error'));
+    expect(getNativeBalance).toHaveBeenCalledWith(USER_ADDRESS, DESTINATION_CHAIN_ID);
+    expect(result.current.state.error).toEqual({
+      message: "You have 0 tTJR on tajir-testnet, not enough to pay for this claim's gas",
+      step: 'checking-gas-balance',
+      code: 'INSUFFICIENT_GAS'
+    });
+    expect(buildClaimAsset).not.toHaveBeenCalled();
+    expect(sendTransactionAsync).not.toHaveBeenCalled();
+    expect(onComplete).toHaveBeenCalledWith(
+      expect.objectContaining({
+        status: 'error',
+        error: expect.objectContaining({ code: 'INSUFFICIENT_GAS' })
+      })
+    );
+  });
+
+  it('stops before sending when the native balance is below the estimated claim cost', async () => {
+    const sendTransactionAsync = vi.fn();
+    mockGasPrice(vi.fn().mockResolvedValue(GAS_PRICE));
+    setUpMocks({
+      isClaimed: vi.fn().mockResolvedValue(false),
+      sendTransactionAsync,
+      // 0.0001 of the gas token: positive, but below the claim's cost.
+      getNativeBalance: vi.fn().mockResolvedValue(LOW_BALANCE.toString()),
+      claimTx: claimTxWithGas
+    });
+
+    const { result } = await runClaim();
+
+    await waitFor(() => expect(result.current.state.currentStep).toBe('error'));
+    expect(result.current.state.error).toEqual({
+      message: "You have 0.0001 ETH on Destination, not enough to pay for this claim's gas",
+      step: 'checking-gas-balance',
+      code: 'INSUFFICIENT_GAS'
+    });
+    expect(sendTransactionAsync).not.toHaveBeenCalled();
+  });
+
+  it('sends the claim when the native balance covers the estimated claim cost', async () => {
+    const sendTransactionAsync = vi.fn().mockResolvedValue('0xclaim');
+    mockGasPrice(vi.fn().mockResolvedValue(GAS_PRICE));
+    setUpMocks({
+      isClaimed: vi.fn().mockResolvedValue(false),
+      sendTransactionAsync,
+      getNativeBalance: vi.fn().mockResolvedValue(CLAIM_GAS_COST.toString()),
+      claimTx: claimTxWithGas
+    });
+
+    await runClaim();
+
+    await waitFor(() => expect(sendTransactionAsync).toHaveBeenCalledTimes(1));
+  });
+
+  it('falls back to the zero-balance rule when the gas price cannot be read', async () => {
+    const sendTransactionAsync = vi.fn().mockResolvedValue('0xclaim');
+    mockGasPrice(vi.fn().mockRejectedValue(new Error('HTTP error 503')));
+    setUpMocks({
+      isClaimed: vi.fn().mockResolvedValue(false),
+      sendTransactionAsync,
+      // Non-zero, but far below any real claim cost.
+      getNativeBalance: vi.fn().mockResolvedValue('1'),
+      claimTx: claimTxWithGas
+    });
+
+    await runClaim();
+
+    await waitFor(() => expect(sendTransactionAsync).toHaveBeenCalledTimes(1));
+  });
+
+  it('falls back to the zero-balance rule when the SDK supplies no gas estimate', async () => {
+    const sendTransactionAsync = vi.fn().mockResolvedValue('0xclaim');
+    const getGasPrice = vi.fn().mockResolvedValue(GAS_PRICE);
+    mockGasPrice(getGasPrice);
+    setUpMocks({
+      isClaimed: vi.fn().mockResolvedValue(false),
+      sendTransactionAsync,
+      getNativeBalance: vi.fn().mockResolvedValue('1')
+    });
+
+    await runClaim();
+
+    await waitFor(() => expect(sendTransactionAsync).toHaveBeenCalledTimes(1));
+    expect(getGasPrice).not.toHaveBeenCalled();
+  });
+
+  it('never blocks the claim when the native balance cannot be read', async () => {
+    const sendTransactionAsync = vi.fn().mockResolvedValue('0xclaim');
+    mockGasPrice(vi.fn().mockResolvedValue(GAS_PRICE));
+    setUpMocks({
+      isClaimed: vi.fn().mockResolvedValue(false),
+      sendTransactionAsync,
+      getNativeBalance: vi.fn().mockRejectedValue(new Error('HTTP error 403')),
+      claimTx: claimTxWithGas
+    });
+
+    await runClaim();
+
+    await waitFor(() => expect(sendTransactionAsync).toHaveBeenCalledTimes(1));
   });
 });
